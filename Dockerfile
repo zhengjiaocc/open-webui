@@ -32,8 +32,11 @@ ARG USE_SLIM
 ARG UID
 ARG GID
 
-# Set Node.js options (heap limit Allocation failed - JavaScript heap out of memory)
-# ENV NODE_OPTIONS="--max-old-space-size=4096"
+# Keep frontend builds within the memory available on local/CI Docker hosts.
+ARG NODE_BUILD_HEAP_MB=6144
+ARG VITE_BUILD_SOURCEMAP=false
+ENV NODE_BUILD_HEAP_MB=${NODE_BUILD_HEAP_MB} \
+    VITE_BUILD_SOURCEMAP=${VITE_BUILD_SOURCEMAP}
 
 WORKDIR /app
 
@@ -143,7 +146,9 @@ RUN if [ "$USE_SLIM" = "true" ] && { [ "$USE_CUDA" = "true" ] || [ "$USE_OLLAMA"
 
 # Keep the slim runtime free of local document/audio processing tools.
 # Git-based tool requirements require the standard image.
-RUN apt-get update && \
+RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources && \
+    printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\n' > /etc/apt/apt.conf.d/80-retries && \
+    apt-get update && \
     apt-get install -y --no-install-recommends \
     curl jq ca-certificates \
     && if [ "$USE_SLIM" != "true" ]; then \

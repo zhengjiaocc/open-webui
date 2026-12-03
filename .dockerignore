@@ -21,3 +21,10 @@ backend/data/*
 
 .venv
 .git
+
+# Local projects, build logs and image exports are not application sources.
+/private-coach
+/容器命令.txt
+/artifacts
+/tmp
+/build
