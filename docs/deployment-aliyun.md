@@ -13,6 +13,8 @@ The deployment requires the existing `open-webui-official` container, port `3001
 
 The old container is renamed and kept stopped as `open-webui-official-rollback-<timestamp>`. The new container reuses the same data mounts and runtime environment overrides; Python, PATH and build metadata follow the new image defaults. Successful deployments retain the previous container and volume backup for manual rollback; no image or volume pruning is performed.
 
+If the old image generated `.webui_secret_key` outside the volume, the deployment captures that existing key privately and passes it to the replacement as `WEBUI_SECRET_KEY`. This preserves login sessions and encrypted MCP/OAuth settings. Never print or commit that key.
+
 If startup or validation fails, the new container is removed, its modified data is saved as `failed-data`, and the offline volume backup is restored before starting the old container. This also reverses startup database migrations. Backups contain application data and secrets: keep them private and monitor disk space.
 
 To deploy manually, upload `scripts/deploy-open-webui.py` and supply the registry password on stdin over SSH. Do not put passwords in command arguments or Git. The script requires root and refuses deployment if another running container uses the data volume.

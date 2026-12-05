@@ -68,12 +68,14 @@ class DeploymentTests(unittest.TestCase):
                     containers[command[3]] = containers.pop(command[2])
                 elif command[:2] == ['docker', 'run']:
                     runtime = pathlib.Path(command[command.index('--env-file') + 1]).read_text()
-                    self.assertEqual(runtime.strip(), 'ENABLE_OLLAMA_API=false')
+                    self.assertEqual(runtime.strip(), 'ENABLE_OLLAMA_API=false\nWEBUI_SECRET_KEY=existing-secret')
                     containers[deploy.CONTAINER] = {**existing, 'Image': 'new-image'}
                     (data / 'webui.db').write_text('migrated database')
                     (data / 'migration-marker').write_text('new schema')
                 elif command[:3] == ['docker', 'rm', '-f']:
                     containers.pop(command[3])
+                elif command[:2] == ['docker', 'cp']:
+                    pathlib.Path(command[3]).write_text('existing-secret\n')
                 return subprocess.CompletedProcess(command, 0)
 
             args = [

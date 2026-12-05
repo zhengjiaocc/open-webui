@@ -120,6 +120,19 @@ def deploy(args):  # noqa: C901 - Keep the backup/deploy/rollback transaction vi
     if any('\n' in value or '\r' in value for value in override_env):
         raise RuntimeError('Multiline runtime environment needs an explicit deployment configuration.')
     env_file = backup_dir / 'runtime.env'
+    # Older images generated this key in the container's writable layer, outside the volume.
+    # Preserve it before recreating the container, otherwise OAuth/session ciphertext is unreadable.
+    effective_env = dict(value.split('=', 1) for value in existing['Config'].get('Env') or [])
+    if not effective_env.get('WEBUI_SECRET_KEY') and not effective_env.get('WEBUI_JWT_SECRET_KEY'):
+        secret_file = backup_dir / 'webui-secret-key'
+        key_path = effective_env.get('WEBUI_SECRET_KEY_FILE') or '/app/backend/.webui_secret_key'
+        run(['docker', 'cp', f'{CONTAINER}:{key_path}', str(secret_file)], stdout=subprocess.DEVNULL)
+        secret_file.chmod(0o600)
+        secret = secret_file.read_text(encoding='utf-8').strip()
+        if not secret or '\n' in secret or '\r' in secret:
+            raise RuntimeError('Invalid existing WebUI secret key; refusing deployment.')
+        override_env = [value for value in override_env if not value.startswith('WEBUI_SECRET_KEY=')]
+        override_env.append('WEBUI_SECRET_KEY=' + secret)
     env_file.write_text('\n'.join(override_env) + '\n', encoding='utf-8')
     env_file.chmod(0o600)
     stopped = renamed = created = False
