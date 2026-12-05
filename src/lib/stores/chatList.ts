@@ -7,6 +7,7 @@ import { renameChatTabs } from './chatViewStates';
 type ChatListItem = {
 	id: string;
 	pending_approval?: boolean;
+	important?: boolean;
 	[key: string]: unknown;
 };
 

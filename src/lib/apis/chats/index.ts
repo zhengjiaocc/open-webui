@@ -1,5 +1,7 @@
 import { WEBUI_API_BASE_URL } from '$lib/constants';
 import { getTimeRange } from '$lib/utils';
+import { fetchProtectedChatDelete } from '$lib/apis/chatProtection';
+import { importantChatOverrides } from '$lib/stores/chatDeleteConfirmation';
 
 const getErrorDetail = (err: any) => {
 	if (Array.isArray(err?.detail)) {
@@ -1499,10 +1501,33 @@ export const getChatChildren = async (token: string, id: string): Promise<ChatCh
 	return res.json();
 };
 
+export const setChatImportant = async (token: string, id: string, important: boolean) => {
+	const response = await fetch(`${WEBUI_API_BASE_URL}/chats/${id}/important`, {
+		method: 'PATCH',
+		headers: { 'Content-Type': 'application/json', authorization: `Bearer ${token}` },
+		body: JSON.stringify({ important })
+	});
+	if (!response.ok) throw getErrorDetail(await response.json());
+	const record = await response.json();
+	importantChatOverrides.update((values) => ({ ...values, [id]: record.important === true }));
+	return record;
+};
+
+export const getChatImportance = async (
+	token: string,
+	id: string
+): Promise<{ important: boolean }> => {
+	const response = await fetch(`${WEBUI_API_BASE_URL}/chats/${id}/important`, {
+		headers: { authorization: `Bearer ${token}` }
+	});
+	if (!response.ok) throw getErrorDetail(await response.json());
+	return response.json();
+};
+
 export const deleteChatById = async (token: string, id: string) => {
 	let error = null;
 
-	const res = await fetch(`${WEBUI_API_BASE_URL}/chats/${id}`, {
+	const res = await fetchProtectedChatDelete(`${WEBUI_API_BASE_URL}/chats/${id}`, {
 		method: 'DELETE',
 		headers: {
 			Accept: 'application/json',
@@ -1675,7 +1700,7 @@ export const deleteTagById = async (token: string, id: string, tagName: string) 
 export const deleteAllChats = async (token: string) => {
 	let error = null;
 
-	const res = await fetch(`${WEBUI_API_BASE_URL}/chats/`, {
+	const res = await fetchProtectedChatDelete(`${WEBUI_API_BASE_URL}/chats/`, {
 		method: 'DELETE',
 		headers: {
 			Accept: 'application/json',

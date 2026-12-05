@@ -17,6 +17,7 @@
 
 <script lang="ts">
 	import { visibleControls } from '$lib/stores';
+	import { importantChatOverrides } from '$lib/stores/chatDeleteConfirmation';
 	import { toast } from 'svelte-sonner';
 	import dayjs, { getDayjsLocale } from '$lib/dayjs';
 	import relativeTime from 'dayjs/plugin/relativeTime';
@@ -104,6 +105,8 @@
 	export let archived = false;
 	export let active = false;
 	export let pendingApproval = false;
+	export let important = false;
+	$: effectiveImportant = $importantChatOverrides[id] ?? important;
 
 	export let selected = false;
 	export let shiftKey = false;
@@ -651,7 +654,7 @@
 				? 'pr-12'
 				: ''}"
 		>
-			{title}
+			{#if effectiveImportant}<span aria-label="重要聊天" title="重要聊天">★ </span>{/if}{title}
 		</div>
 	</div>
 
@@ -919,6 +922,7 @@
 						{readonly}
 						{archived}
 						chatId={id}
+						onImportantChange={(value) => (important = value)}
 						cloneChatHandler={() => {
 							cloneChatHandler(id);
 						}}

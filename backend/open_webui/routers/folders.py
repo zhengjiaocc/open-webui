@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Upl
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from open_webui.config import UPLOAD_DIR
 from open_webui.constants import ERROR_MESSAGES
+from open_webui.utils.chat_protection import require_important_chat_confirmation
 from open_webui.events import EVENTS, publish_event
 from open_webui.internal.db import get_async_session
 from open_webui.models.access_grants import AccessGrants
@@ -763,8 +764,12 @@ async def get_shared_folder_chats(
     user_ids.update(uid for ids in participant_ids.values() for uid in ids)
     users = await Users.get_users_by_user_ids(list(user_ids), db=db) if user_ids else []
     names = {u.id: u.name for u in users}
+    important_ids = {
+        item['id'] for item in await Chats.get_important_chats(chat_ids=[chat['id'] for chat in chats], db=db)
+    }
     pending_approval_ids = await ChatMessages.get_chat_ids_with_pending_approval([chat['id'] for chat in chats], db=db)
     for chat in chats:
+        chat['important'] = chat['id'] in important_ids
         uid = chat['user_id']
         chat['owner_name'] = names.get(uid, 'Unknown')
         chat['participants'] = sorted(
@@ -1103,6 +1108,11 @@ async def delete_folder_by_id(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=ERROR_MESSAGES.ACCESS_PROHIBITED,
             )
+
+    if delete_contents:
+        require_important_chat_confirmation(
+            request, await Chats.get_important_chats(user_id=folder_owner_id, folder_ids=folder_ids, db=db)
+        )
 
     folders = []
     folders.append(folder)

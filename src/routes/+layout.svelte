@@ -6,6 +6,7 @@
 		unlockNotificationAudio
 	} from '$lib/utils/audio';
 	import CommentsHost from '$lib/components/comments/CommentsHost.svelte';
+	import ImportantChatDeleteHost from '$lib/components/chat/ImportantChatDeleteHost.svelte';
 	import { io } from 'socket.io-client';
 	import { spring } from 'svelte/motion';
 	import { createPyodideWorker } from '$lib/pyodide/createPyodideWorker';
@@ -1312,6 +1313,7 @@
 			{/if}
 		</div>
 		<CommentsHost />
+		<ImportantChatDeleteHost />
 	</div>
 {/if}
 

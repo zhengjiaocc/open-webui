@@ -21,6 +21,7 @@ from open_webui.config import (
     ENABLE_ADMIN_EXPORT,
 )
 from open_webui.constants import ERROR_MESSAGES
+from open_webui.utils.chat_protection import require_important_chat_confirmation
 from open_webui.events import EVENTS, publish_event
 from open_webui.internal.db import get_async_session
 from open_webui.models.access_grants import AccessGrants
@@ -230,8 +231,12 @@ def set_message_authors(chat: dict, user: UserModel) -> None:
 async def add_active_state_to_chat_list(
     request: Request, chat_list: list[ChatTitleIdResponse], db: AsyncSession | None = None
 ) -> list[ChatTitleIdResponse]:
+    important_ids = {
+        chat['id'] for chat in await Chats.get_important_chats(chat_ids=[chat.id for chat in chat_list], db=db)
+    }
     pending_approval_ids = await ChatMessages.get_chat_ids_with_pending_approval([chat.id for chat in chat_list], db=db)
     for chat in chat_list:
+        chat.important = chat.id in important_ids
         chat.pending_approval = chat.id in pending_approval_ids
         chat.active = False
         if not await has_active_tasks(request.app.state.redis, chat.id):
@@ -838,6 +843,7 @@ async def delete_all_user_chats(
             detail=ERROR_MESSAGES.ACCESS_PROHIBITED,
         )
 
+    require_important_chat_confirmation(request, await Chats.get_important_chats(user_id=user.id, db=db))
     for chat_id in await Chats.get_chat_ids_by_user_id(user.id, db=db):
         await stop_item_tasks(request.app.state.redis, chat_id)
 
@@ -1880,6 +1886,8 @@ async def delete_chat_by_id(
             detail=ERROR_MESSAGES.NOT_FOUND,
         )
 
+    require_important_chat_confirmation(request, await Chats.get_important_chats(chat_ids=[id], db=db))
+
     # Cancel any in-flight LLM tasks (streaming, title/tags generation) before
     # deleting the chat to prevent orphaned requests.
     await stop_item_tasks(request.app.state.redis, id)
@@ -1904,6 +1912,38 @@ async def delete_chat_by_id(
             data={'owner_id': chat.user_id},
         )
     return result
+
+
+class ImportantChatForm(BaseModel):
+    important: bool
+
+
+@router.get('/{id}/important', response_model=ImportantChatForm)
+async def get_chat_importance(id: str, user=Depends(get_verified_user), db: AsyncSession = Depends(get_async_session)):
+    result = await Chats.get_chat_importance(id, user.id, db=db)
+    if result is None:
+        raise HTTPException(status_code=404, detail=ERROR_MESSAGES.NOT_FOUND)
+    return result
+
+
+@router.patch('/{id}/important', response_model=ImportantChatForm)
+async def set_chat_important(
+    request: Request,
+    id: str,
+    form_data: ImportantChatForm,
+    user=Depends(get_verified_user),
+    db: AsyncSession = Depends(get_async_session),
+):
+    if not await Chats.set_chat_important(id, user.id, form_data.important, db=db):
+        raise HTTPException(status_code=404, detail=ERROR_MESSAGES.NOT_FOUND)
+    await publish_event(
+        request,
+        EVENTS.CHAT_UPDATED,
+        actor=user,
+        subject_id=id,
+        data={'important': form_data.important},
+    )
+    return {'important': form_data.important}
 
 
 # Get Pinned Status By Id

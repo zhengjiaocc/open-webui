@@ -30,6 +30,7 @@
 	export let inputValue = '';
 	export let inputType = '';
 	export let inputOptions: ({ label?: string; value: string } | string)[] = [];
+	export let requiredInput: string | null = null;
 
 	let _inputValue = inputValue;
 
@@ -92,6 +93,7 @@
 	};
 
 	const confirmHandler = async () => {
+		if (requiredInput !== null && _inputValue !== requiredInput) return;
 		show = false;
 		await tick();
 		await onConfirm();
@@ -216,6 +218,7 @@
 								/>
 							{/if}
 						{/if}
+						<slot name="description" />
 					</div>
 				</slot>
 
@@ -228,6 +231,9 @@
 								: 'bg-base-100 hover:bg-base-100/70 text-base-800 dark:bg-base-850 dark:hover:bg-base-850/60 dark:text-base-0'}"
 							on:click={action === 'confirm' ? confirmHandler : cancelHandler}
 							type="button"
+							disabled={action === 'confirm' &&
+								requiredInput !== null &&
+								_inputValue !== requiredInput}
 						>
 							{action === 'confirm'
 								? (confirmLabel ?? $i18n.t('Confirm'))

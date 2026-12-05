@@ -92,6 +92,7 @@ export const glyphColor: Record<TagColor, string> = {
 };
 
 export type WorkspaceChat = {
+	important?: boolean;
 	id: string;
 	title: string;
 	user_id: string;

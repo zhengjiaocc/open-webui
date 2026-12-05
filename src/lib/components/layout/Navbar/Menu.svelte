@@ -19,7 +19,7 @@
 		visibleControls
 	} from '$lib/stores';
 
-	import { getChatById } from '$lib/apis/chats';
+	import { getChatById, getChatImportance, setChatImportant } from '$lib/apis/chats';
 
 	import Dropdown from '$lib/components/common/Dropdown.svelte';
 	import DropdownMenu from '$lib/components/common/DropdownMenu.svelte';
@@ -61,6 +61,32 @@
 
 	let showFullMessages = false;
 	let show = false;
+	let important = false;
+	let importanceBusy = false;
+	let importanceLoaded = false;
+	const refreshImportant = async () => {
+		importanceLoaded = false;
+		if (readOnly || isTemporary || !chat?.id) return;
+		const record = await getChatImportance(localStorage.token, chat.id).catch(() => null);
+		if (record) {
+			important = record.important;
+			importanceLoaded = true;
+		}
+	};
+	const toggleImportant = async () => {
+		if (importanceBusy) return;
+		importanceBusy = true;
+		try {
+			const record = await setChatImportant(localStorage.token, chat.id, !important);
+			important = record.important;
+			chat = { ...chat, meta: { ...chat.meta, important } };
+			toast.success(important ? '已标记为重要聊天' : '已取消重要标记');
+		} catch (error) {
+			toast.error(`${error}`);
+		} finally {
+			importanceBusy = false;
+		}
+	};
 
 	const getChatAsText = async () => {
 		const history = chat.chat.history;
@@ -142,6 +168,7 @@
 	bind:show
 	closeOnSelect
 	onOpenChange={(state) => {
+		if (state) refreshImportant();
 		if (state === false) {
 			onClose();
 		}
@@ -307,6 +334,15 @@
 			{/if}
 
 			{#if !readOnly && !isTemporary && chat?.id}
+				<button
+					type="button"
+					disabled={importanceBusy || !importanceLoaded}
+					class="flex h-[1.6875rem] w-full items-center gap-2 rounded-xl px-2 text-[0.8125rem] hover:bg-base-50/40 dark:hover:bg-base-800/40"
+					on:click={toggleImportant}
+				>
+					<span class="size-3.5 text-center" aria-hidden="true">{important ? '★' : '☆'}</span>
+					<span>{important ? '取消重要标记' : '标记为重要'}</span>
+				</button>
 				<hr class="border-base-50/30 dark:border-base-800/30 mx-1 my-0.5" />
 
 				{#if $folders.length > 0}

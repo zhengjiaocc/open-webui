@@ -371,6 +371,7 @@ class ChatTitleIdResponse(BaseModel):
     active: bool = False
     pending_approval: bool = False
     archived: bool = False
+    important: bool = False
 
 
 class SharedChatResponse(BaseModel):
@@ -2927,6 +2928,42 @@ class ChatTable:
 
             log.info("Count of chats for folders '%s': %s", folder_ids, count)
             return count
+
+    async def get_important_chats(
+        self,
+        *,
+        user_id: str | None = None,
+        chat_ids: list[str] | None = None,
+        folder_ids: list[str] | None = None,
+        db: AsyncSession | None = None,
+    ) -> list[dict]:
+        async with get_async_db_context(db) as session:
+            query = select(Chat.id, Chat.title).where(Chat.meta['important'].as_boolean().is_(True))
+            if user_id is not None:
+                query = query.where(Chat.user_id == user_id)
+            if chat_ids is not None:
+                query = query.where(Chat.id.in_(chat_ids))
+            if folder_ids is not None:
+                query = query.where(Chat.folder_id.in_(folder_ids))
+            return [{'id': row.id, 'title': row.title} for row in (await session.execute(query)).all()]
+
+    async def set_chat_important(self, id: str, user_id: str, important: bool, db: AsyncSession | None = None) -> bool:
+        async with get_async_db_context(db) as session:
+            chat = (
+                await session.execute(select(Chat).filter_by(id=id, user_id=user_id).with_for_update())
+            ).scalar_one_or_none()
+            if chat is None:
+                return False
+            chat.meta = {**(chat.meta or {}), 'important': important}
+            await session.commit()
+            return True
+
+    async def get_chat_importance(self, id: str, user_id: str, db: AsyncSession | None = None) -> dict | None:
+        async with get_async_db_context(db) as session:
+            row = (await session.execute(select(Chat.id, Chat.meta).filter_by(id=id, user_id=user_id))).first()
+            if row is None:
+                return None
+            return {'id': row.id, 'important': (row.meta or {}).get('important') is True}
 
     async def delete_chat_by_id(self, id: str, db: AsyncSession | None = None) -> bool:
         try:

@@ -1937,6 +1937,7 @@
 														lastReadAt={chat.last_read_at}
 														active={chat.active ?? false}
 														pendingApproval={chat.pending_approval ?? false}
+														important={chat.important === true}
 														{shiftKey}
 														selected={selectedChatId === chat.id}
 														on:select={() => {
@@ -2007,6 +2008,7 @@
 													archived={chat.archived === true}
 													active={chat.active ?? false}
 													pendingApproval={chat.pending_approval ?? false}
+													important={chat.important === true}
 													{shiftKey}
 													selected={selectedChatId === chat.id}
 													on:select={() => {

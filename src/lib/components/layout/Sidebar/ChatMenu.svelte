@@ -12,6 +12,8 @@
 	import Tags from '$lib/components/chat/Tags.svelte';
 	import {
 		getChatById,
+		getChatImportance,
+		setChatImportant,
 		getChatPinnedStatusById,
 		toggleChatPinnedStatusById
 	} from '$lib/apis/chats';
@@ -51,6 +53,34 @@
 
 	let show = false;
 	let pinned = false;
+	let important = false;
+	let importanceBusy = false;
+	let importanceLoaded = false;
+	export let onImportantChange: (important: boolean) => void = () => {};
+
+	const checkImportant = async () => {
+		importanceLoaded = false;
+		const record = await getChatImportance(localStorage.token, chatId).catch(() => null);
+		if (record) {
+			important = record.important;
+			importanceLoaded = true;
+			onImportantChange(important);
+		}
+	};
+	const importantHandler = async () => {
+		if (importanceBusy) return;
+		importanceBusy = true;
+		try {
+			const record = await setChatImportant(localStorage.token, chatId, !important);
+			important = record.important;
+			onImportantChange(important);
+			toast.success(important ? '已标记为重要聊天' : '已取消重要标记');
+		} catch (error) {
+			toast.error(`${error}`);
+		} finally {
+			importanceBusy = false;
+		}
+	};
 
 	let chat = null;
 	let showFullMessages = false;
@@ -128,6 +158,7 @@
 
 	$: if (show && !readonly) {
 		checkPinned();
+		checkImportant();
 	}
 </script>
 
@@ -246,6 +277,16 @@
 			</button>
 
 			{#if !readonly}
+				<button
+					role="menuitem"
+					type="button"
+					disabled={importanceBusy || !importanceLoaded}
+					class="flex h-[1.6875rem] gap-2 items-center rounded-xl px-2 text-[0.8125rem] hover:bg-base-100 dark:hover:bg-base-900 w-full"
+					on:click={importantHandler}
+				>
+					<span class="size-3.5 text-center" aria-hidden="true">{important ? '★' : '☆'}</span>
+					<span>{important ? '取消重要标记' : '标记为重要'}</span>
+				</button>
 				<button
 					role="menuitem"
 					draggable="false"
