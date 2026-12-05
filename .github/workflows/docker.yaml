@@ -1,4 +1,4 @@
-name: Build Docker image
+name: Build and deploy Docker image
 
 on:
   push:
@@ -20,7 +20,11 @@ permissions:
 
 concurrency:
   group: docker-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ${{ secrets.ALIYUN_REGISTRY }}
+  IMAGE_NAME: ${{ secrets.ALIYUN_NAME_SPACE }}/open-webui-official
 
 jobs:
   build:
@@ -35,6 +39,11 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3.12.0
+
+      - name: Run DeepSeek compaction regression tests
+        run: |
+          python3 backend/tests/test_deepseek_compaction.py
+          python3 scripts/test_deploy_open_webui.py
 
       - name: Build standard CPU image
         uses: docker/build-push-action@v6.19.2
@@ -54,6 +63,20 @@ jobs:
       - name: Check startup and health
         run: bash scripts/docker-smoke-test.sh open-webui-local:ci
 
+      - name: Publish tested image to Alibaba Cloud
+        if: github.event_name != 'pull_request' && github.repository == 'zhengjiaocc/open-webui'
+        env:
+          REGISTRY_USER: ${{ secrets.ALIYUN_REGISTRY_USER }}
+          REGISTRY_PASSWORD: ${{ secrets.ALIYUN_REGISTRY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          trap 'docker logout "$REGISTRY" >/dev/null 2>&1 || true' EXIT
+          printf '%s' "$REGISTRY_PASSWORD" | docker login "$REGISTRY" --username "$REGISTRY_USER" --password-stdin
+          docker tag open-webui-local:ci "$REGISTRY/$IMAGE_NAME:$GITHUB_SHA"
+          docker tag open-webui-local:ci "$REGISTRY/$IMAGE_NAME:latest"
+          docker push "$REGISTRY/$IMAGE_NAME:$GITHUB_SHA"
+          docker push "$REGISTRY/$IMAGE_NAME:latest"
+
       - name: Export image
         if: github.event_name == 'workflow_dispatch' && inputs.export_image
         run: |
@@ -68,3 +91,36 @@ jobs:
           path: artifacts/open-webui-linux-amd64.tar.gz
           compression-level: 0
           retention-days: 1
+
+  deploy:
+    if: github.event_name != 'pull_request' && github.repository == 'zhengjiaocc/open-webui'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5.1.0
+
+      - name: Deploy and verify, preserving the data volume
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+          DEPLOY_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          REGISTRY_USER: ${{ secrets.ALIYUN_REGISTRY_USER }}
+          REGISTRY_PASSWORD: ${{ secrets.ALIYUN_REGISTRY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          trap 'rm -f ~/.ssh/deploy_key' EXIT
+          options=(-i ~/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15)
+          image="$REGISTRY/$IMAGE_NAME:$GITHUB_SHA"
+          remote_script="/root/deploy-open-webui-$GITHUB_SHA.py"
+          scp "${options[@]}" -P "$DEPLOY_PORT" scripts/deploy-open-webui.py "$DEPLOY_USER@$DEPLOY_HOST:$remote_script"
+          # The password travels only over SSH stdin, never as a command argument.
+          printf '%s' "$REGISTRY_PASSWORD" | ssh "${options[@]}" -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" \
+            "python3 $remote_script --image '$image' --registry '$REGISTRY' --registry-user '$REGISTRY_USER'"
