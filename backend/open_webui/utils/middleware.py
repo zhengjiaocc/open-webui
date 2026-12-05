@@ -1964,7 +1964,7 @@ def get_reasoning_format(model: dict) -> str | None:
     Returns:
         'thinking': Ollama expects reasoning in the native thinking field.
         'think_tags': wrap reasoning in <think> tags inside content.
-        'reasoning_content': llama.cpp supports reasoning_content as a top-level field.
+        'reasoning_content': DeepSeek and llama.cpp replay reasoning as a top-level field.
         'reasoning': vLLM and OpenRouter accept reasoning as a top-level field.
         None: skip reasoning (safe default for strict providers).
     """
@@ -1975,6 +1975,10 @@ def get_reasoning_format(model: dict) -> str | None:
         return 'reasoning_content'
     if provider in ('vllm', 'openrouter'):
         return 'reasoning'
+    # Workspace presets have their own ID; identify the actual upstream model too.
+    base_model_id = (model.get('info') or {}).get('base_model_id') or ''
+    if provider == 'deepseek' or any('deepseek' in value.lower() for value in (model.get('id') or '', base_model_id)):
+        return 'reasoning_content'
     return None
 
 
@@ -6231,7 +6235,9 @@ async def streaming_chat_response_handler(response, ctx):
 
                             # Use the existing checkpoint format internally and strip it from the provider payload.
                             def get_request_messages(messages: list[dict]) -> list[dict]:
-                                request_messages = process_messages_with_output(messages)
+                                request_messages = process_messages_with_output(
+                                    messages, reasoning_format=get_reasoning_format(model)
+                                )
                                 context_summary = next(
                                     (
                                         message['contextSummary']
