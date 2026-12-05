@@ -1295,6 +1295,10 @@ async def chat_completion(
         chat_id = form_data.pop('chat_id', None) or ''
         chat_variables = form_data.pop('chat_variables', None)
         existing_chat = await Chats.get_chat_by_id(chat_id) if is_saved_chat_id(chat_id) else None
+        compact_prompt_template = request_params.get(
+            'compact_prompt_template',
+            ((existing_chat.chat or {}).get('params') or {}).get('compact_prompt_template') if existing_chat else None,
+        )
         # Also when the user answers or writes in the sub-agent's own chat.
         request.state.subagent = bool(existing_chat and (existing_chat.meta or {}).get('type') == 'subagent')
         if existing_chat and existing_chat.user_id != user.id:
@@ -1353,6 +1357,7 @@ async def chat_completion(
                 'stream_delta_chunk_size': stream_delta_chunk_size,
                 'reasoning_tags': reasoning_tags,
                 'compact_token_threshold': compact_token_threshold,
+                'compact_prompt_template': compact_prompt_template,
                 'function_calling': (
                     form_data.get('params', {}).get('function_calling')
                     or model_info_params.get('function_calling')

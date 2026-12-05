@@ -107,7 +107,7 @@ async def compact_messages(
         split.compacted,
         split.messages,
         split.summary,
-        (await _load_config())['prompt_template'],
+        _resolve_prompt_template((await _load_config())['prompt_template'], metadata.get('params') or {}),
         bypass_system_prompt,
     )
 
@@ -197,7 +197,7 @@ async def compact_chat_branch(request, user, chat: Any, model_id: str, models: d
         compacted,
         messages,
         summary,
-        config['prompt_template'],
+        _resolve_prompt_template(config['prompt_template'], chat_data.get('params') or {}),
     )
     await Chats.upsert_message_to_chat_by_id_and_message_id(
         chat.id, current_id, {'contextSummary': new_summary}, touch=False
@@ -228,6 +228,22 @@ async def _load_config() -> dict:
         'retention_percentage': _clamp_retention_percentage(values.get('chat.context_compaction.retention_percentage')),
         'prompt_template': values.get('chat.context_compaction.prompt_template', '') or '',
     }
+
+
+def _resolve_prompt_template(global_template: str, params: dict) -> str:
+    custom = params.get('compact_prompt_template')
+    if not isinstance(custom, str) or not custom.strip():
+        return global_template
+
+    template = custom.strip()
+    # Simple instructions must still receive the history, including earlier summaries.
+    if '{{PREVIOUS_SUMMARY}}' not in template:
+        template += '\n\n### Previous Summary:\n{{PREVIOUS_SUMMARY}}'
+    if '{{COMPACTED_MESSAGES}}' not in template and '{{MESSAGES}}' not in template:
+        template += '\n\n### Messages Being Compacted:\n{{COMPACTED_MESSAGES}}'
+    if '{{RECENT_MESSAGES}}' not in template and '{{MESSAGES}}' not in template:
+        template += '\n\n### Recent Messages Kept In Context:\n{{RECENT_MESSAGES}}'
+    return template
 
 
 def _parse_positive_int(value: Any) -> int | None:

@@ -1,4 +1,8 @@
 {
+	"Chat Compaction Prompt": "目前聊天的壓縮提示詞",
+	"Only applies to this chat. Leave empty to use the global compaction prompt. Changes apply to the next automatic or manual compaction.": "僅用於目前聊天。留空沿用全域壓縮提示詞；修改後在下一次自動或手動壓縮時生效。",
+	"For example: Preserve character relationships, the timeline, unresolved plot threads, and exact names. Summarize in Chinese.": "例如：重點保留人物關係、時間線、未解決的伏筆和準確名稱，以中文總結。",
+	"Enter summarization instructions directly; conversation history is included automatically. Optional template variables:": "可直接填寫總結要求，系統自動附上聊天上下文。也支援範本變數：",
 	"- usage not recorded": "",
 	"- usage not recorded · * partial usage": "",
 	"-1 for no limit, or a positive integer for a specific limit": "-1 表示無限制，正整數表示特定限制",

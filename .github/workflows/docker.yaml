@@ -43,6 +43,7 @@ jobs:
       - name: Run DeepSeek compaction regression tests
         run: |
           python3 backend/tests/test_deepseek_compaction.py
+          python3 backend/tests/test_chat_compaction_prompt.py
           python3 scripts/test_deploy_open_webui.py
 
       - name: Build standard CPU image

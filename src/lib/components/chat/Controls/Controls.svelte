@@ -29,6 +29,7 @@
 	let showValves = getOpen('valves', false);
 	let showSystemPrompt = getOpen('systemPrompt');
 	let showAdvancedParams = false;
+	let showCompactionPrompt = false;
 
 	const compactSectionButtonClass =
 		'w-full py-1 text-xs font-normal text-base-500 hover:text-base-900 dark:text-base-400 dark:hover:text-base-100 transition cursor-pointer select-none';
@@ -127,6 +128,46 @@
 							placeholder={$i18n.t('Enter system prompt')}
 							aria-label={$i18n.t('System Prompt')}
 						/>
+					</div>
+				</Collapsible>
+			{/if}
+
+			{#if $config?.features?.enable_context_compaction && ($user?.role === 'admin' || ($user?.permissions.chat?.params ?? true))}
+				<Collapsible
+					title={$i18n.t('Chat Compaction Prompt')}
+					bind:open={showCompactionPrompt}
+					buttonClassName={compactSectionButtonClass}
+					chevronClassName="size-2.5"
+					chevronStrokeWidth="2"
+				>
+					<div class="space-y-2 pt-1 pb-2" slot="content">
+						<p class="text-xs text-base-500 dark:text-base-400">
+							{$i18n.t(
+								'Only applies to this chat. Leave empty to use the global compaction prompt. Changes apply to the next automatic or manual compaction.'
+							)}
+						</p>
+						<textarea
+							class={systemPromptTextareaClass}
+							rows="5"
+							aria-label={$i18n.t('Chat Compaction Prompt')}
+							placeholder={$i18n.t(
+								'For example: Preserve character relationships, the timeline, unresolved plot threads, and exact names. Summarize in Chinese.'
+							)}
+							value={params.compact_prompt_template ?? ''}
+							on:input={(event) => {
+								params.compact_prompt_template = event.currentTarget.value;
+							}}
+							on:change={() =>
+								onParamChange('compact_prompt_template', params.compact_prompt_template)}
+						/>
+						<p class="text-xs text-base-500 dark:text-base-400">
+							{$i18n.t(
+								'Enter summarization instructions directly; conversation history is included automatically. Optional template variables:'
+							)}
+							<code>{'{{PREVIOUS_SUMMARY}}'}</code>,
+							<code>{'{{COMPACTED_MESSAGES}}'}</code>,
+							<code>{'{{RECENT_MESSAGES}}'}</code>
+						</p>
 					</div>
 				</Collapsible>
 			{/if}

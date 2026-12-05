@@ -1,4 +1,8 @@
 {
+	"Chat Compaction Prompt": "Chat Compaction Prompt",
+	"Only applies to this chat. Leave empty to use the global compaction prompt. Changes apply to the next automatic or manual compaction.": "Only applies to this chat. Leave empty to use the global compaction prompt. Changes apply to the next automatic or manual compaction.",
+	"For example: Preserve character relationships, the timeline, unresolved plot threads, and exact names. Summarize in Chinese.": "For example: Preserve character relationships, the timeline, unresolved plot threads, and exact names. Summarize in Chinese.",
+	"Enter summarization instructions directly; conversation history is included automatically. Optional template variables:": "Enter summarization instructions directly; conversation history is included automatically. Optional template variables:",
 	"- usage not recorded": "- usage not recorded",
 	"- usage not recorded · * partial usage": "- usage not recorded · * partial usage",
 	"-1 for no limit, or a positive integer for a specific limit": "",
