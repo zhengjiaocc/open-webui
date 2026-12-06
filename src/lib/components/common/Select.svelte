@@ -9,6 +9,8 @@
 
 	/** Currently selected value */
 	export let value = '';
+	export let id = '';
+	export let ariaLabel = '';
 
 	/** Items array: { value: string, label: string }[] */
 	export let items = [];
@@ -27,6 +29,7 @@
 
 	/** CSS classes for the dropdown content container */
 	export let contentClass = 'min-w-[10.625rem]';
+	export let matchTriggerWidth = false;
 
 	/** Max height for the dropdown content */
 	export let maxHeight = '18rem';
@@ -75,6 +78,7 @@
 		contentEl.style.position = 'fixed';
 		contentEl.style.zIndex = '9999';
 		contentEl.style.minWidth = `${rect.width}px`;
+		if (matchTriggerWidth) contentEl.style.width = `${rect.width}px`;
 
 		const contentHeight = contentEl.offsetHeight || 0;
 		const spaceBelow = window.innerHeight - rect.bottom - 4;
@@ -168,6 +172,8 @@
 
 <button
 	bind:this={triggerEl}
+	id={id || undefined}
+	aria-label={ariaLabel || undefined}
 	class="focus-ring {triggerClass}"
 	type="button"
 	aria-expanded={open}
