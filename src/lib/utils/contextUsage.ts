@@ -2,6 +2,7 @@ export type ContextMessage = {
 	id?: string;
 	role?: string;
 	done?: boolean;
+	timestamp?: number;
 	contextSummary?: string;
 	context_summary?: string;
 	content?: unknown;
@@ -10,6 +11,11 @@ export type ContextMessage = {
 	files?: unknown[];
 	usage?: Record<string, unknown>;
 	info?: { usage?: Record<string, unknown> };
+};
+
+export type ContextHistory = {
+	currentId: string | null;
+	messages: Record<string, ContextMessage & { parentId?: string | null }>;
 };
 
 type CompactionItem = {
@@ -24,6 +30,50 @@ type CompactionItem = {
 const summaryOf = (message: ContextMessage) => {
 	const value = message.contextSummary || message.context_summary;
 	return typeof value === 'string' && value.trim() ? value : '';
+};
+
+export type CompactionRecord = {
+	id: string;
+	message_id?: string;
+	kind: string;
+	summary: string;
+	summary_chars: number;
+	timestamp?: number;
+};
+
+export const getCompactionHistory = (messages: ContextMessage[]): CompactionRecord[] => {
+	const checkpoints = new Set(messages.map(summaryOf).filter(Boolean));
+	return messages.flatMap((message) => {
+		const records: CompactionRecord[] = [];
+		const summary = summaryOf(message);
+		if (summary)
+			records.push({
+				id: `checkpoint:${message.id}`,
+				message_id: message.id,
+				kind: 'checkpoint',
+				summary,
+				summary_chars: summary.length,
+				timestamp: message.timestamp
+			});
+		for (const [index, item] of ((message.output ?? []) as CompactionItem[]).entries()) {
+			if (
+				item.type !== 'open_webui:context_compaction' ||
+				!item.summary ||
+				['in_progress', 'failed'].includes(item.status ?? '')
+			)
+				continue;
+			if (!item.call_id && checkpoints.has(item.summary)) continue;
+			records.push({
+				id: String(item.id ?? `output:${message.id}:${index}`),
+				message_id: message.id,
+				kind: item.call_id ? 'tool_loop' : 'automatic',
+				summary: item.summary,
+				summary_chars: item.summary.length,
+				timestamp: message.timestamp
+			});
+		}
+		return records;
+	});
 };
 
 // Match the server's checkpoint boundary, including compaction within a tool loop.

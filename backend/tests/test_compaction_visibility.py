@@ -10,13 +10,22 @@ from unittest.mock import AsyncMock
 class CompactionVisibilityTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         source = Path(__file__).resolve().parents[1] / 'open_webui/utils/context_compaction.py'
-        names = {'_get_context_summary_from_message', '_apply_latest_summary_checkpoint', '_estimate_request_tokens'}
+        names = {
+            '_get_context_summary_from_message',
+            '_apply_latest_summary_checkpoint',
+            '_estimate_request_tokens',
+            '_compaction_history',
+            '_resolve_prompt_template',
+            'get_chat_compaction_details',
+        }
         nodes = [
             node
             for node in ast.parse(source.read_text(encoding='utf-8')).body
-            if isinstance(node, ast.FunctionDef) and node.name in names
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in names
         ]
         self.ns = {
+            'Any': object,
+            'DEFAULT_CONTEXT_COMPACTION_PROMPT': 'BUILTIN',
             '_reported_tokens': lambda message: (message.get('usage') or {}).get('tokens', 0),
             '_estimate_tokens': lambda text: len(text),
             '_estimate_messages_tokens': lambda messages: sum(len(message.get('content', '')) for message in messages),
@@ -114,6 +123,100 @@ class CompactionVisibilityTests(unittest.IsolatedAsyncioTestCase):
         result = await ns['get_chat_context_usage'](SimpleNamespace(id='chat', current_message_id='u', chat={}))
         self.assertEqual(result['compaction_summary'], 'saved summary')
         self.assertEqual(result['current_message_id'], 'u')
+        self.assertEqual(result['compaction_count'], 1)
+
+    def test_counts_all_saved_checkpoints_and_tool_loops_without_counting_display_duplicates(self):
+        messages = [
+            *[{'id': f'u{i}', 'contextSummary': f'summary {i}'} for i in range(7)],
+            {
+                'id': 'a',
+                'output': [
+                    {
+                        'id': 'cc1',
+                        'type': 'open_webui:context_compaction',
+                        'call_id': 'c1',
+                        'summary': 'tool summary 1',
+                    },
+                    {
+                        'id': 'cc2',
+                        'type': 'open_webui:context_compaction',
+                        'call_id': 'c2',
+                        'summary': 'tool summary 2',
+                    },
+                    {
+                        'id': 'cc3',
+                        'type': 'open_webui:context_compaction',
+                        'status': 'completed',
+                        'summary': 'summary 6',
+                    },
+                    {'type': 'open_webui:context_compaction', 'status': 'failed'},
+                ],
+            },
+        ]
+        events = self.ns['_compaction_history'](messages)
+        self.assertEqual(len(events), 9)
+        self.assertEqual(sum(event['kind'] == 'tool_loop' for event in events), 2)
+        self.assertEqual(len(self.ns['_compaction_history'](messages[:2])), 2)
+
+    async def test_details_follow_the_selected_branch_and_show_current_prompt_without_rendering_chat(self):
+        configs = [
+            ({'compact_prompt_template': 'CUSTOM'}, 'GLOBAL', 'chat', 'CUSTOM'),
+            ({}, 'GLOBAL', 'global', 'GLOBAL'),
+            ({'compact_prompt_template': ''}, '', 'default', 'BUILTIN'),
+        ]
+        for params, global_prompt, source, expected in configs:
+            ns = {
+                **self.ns,
+                '_load_config': AsyncMock(return_value={'prompt_template': global_prompt}),
+                'Chats': SimpleNamespace(get_messages_map_by_chat_id=AsyncMock(return_value={'a': {}, 'b': {}})),
+                'get_message_list': lambda mapping, current: [{'id': current, 'contextSummary': 'synthetic summary'}],
+            }
+            # Functions execute in their original namespace, so update the test namespace too.
+            self.ns.update(ns)
+            result = await self.ns['get_chat_compaction_details'](
+                SimpleNamespace(id='chat', current_message_id='a', chat={'params': params}), 'b'
+            )
+            self.assertEqual(result['current_message_id'], 'b')
+            self.assertEqual(result['count'], 1)
+            self.assertEqual(result['prompt']['source'], source)
+            self.assertTrue(result['prompt']['template'].startswith(expected))
+            self.assertFalse(result['prompt']['historical_snapshots_available'])
+            self.assertNotIn('content', result)
+            with self.assertRaises(ValueError):
+                await self.ns['get_chat_compaction_details'](SimpleNamespace(id='chat', chat={}), 'other-chat-id')
+
+    async def test_details_route_checks_access_before_reading_history(self):
+        source = Path(__file__).resolve().parents[1] / 'open_webui/routers/chats.py'
+        function = next(
+            node
+            for node in ast.parse(source.read_text(encoding='utf-8')).body
+            if isinstance(node, ast.AsyncFunctionDef) and node.name == 'get_compactions_by_chat_id'
+        )
+        function.decorator_list = []
+
+        class HTTPError(Exception):
+            def __init__(self, status_code, detail):
+                self.status_code = status_code
+
+        access = AsyncMock(return_value=None)
+        details = AsyncMock(return_value={'count': 9})
+        ns = {
+            'Depends': lambda value: None,
+            'get_verified_user': None,
+            'get_async_session': None,
+            'AsyncSession': object,
+            'Chats': SimpleNamespace(get_accessible_chat_by_id=access),
+            'get_chat_compaction_details': details,
+            'HTTPException': HTTPError,
+        }
+        exec(compile(ast.fix_missing_locations(ast.Module(body=[function], type_ignores=[])), str(source), 'exec'), ns)
+        with self.assertRaises(HTTPError) as rejected:
+            await ns['get_compactions_by_chat_id']('chat', 'message', user=SimpleNamespace(id='other'))
+        self.assertEqual(rejected.exception.status_code, 404)
+        details.assert_not_awaited()
+        access.return_value = SimpleNamespace(id='chat')
+        self.assertEqual((await ns['get_compactions_by_chat_id']('chat', 'message'))['count'], 9)
+        details.assert_awaited_once_with(access.return_value, 'message')
 
 
 if __name__ == '__main__':

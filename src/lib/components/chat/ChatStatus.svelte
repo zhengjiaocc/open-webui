@@ -12,11 +12,17 @@
 	import ChevronDown from '$lib/components/icons/ChevronDown.svelte';
 	import List from '$lib/components/icons/List.svelte';
 	import StatusDetails from './StatusDetails.svelte';
+	import type { ContextHistory } from '$lib/utils/contextUsage';
 
 	const i18n = getContext<any>('i18n');
 	const appLayout = getContext<AppLayoutContext | undefined>('appLayout');
 
 	export let chatId: string;
+	export let history: ContextHistory = { currentId: null, messages: {} };
+	export let params: Record<string, unknown> = {};
+	export let contextCompactionEnabled = false;
+	export let manualCompacting = false;
+	export let manualCompactionFailed = false;
 	export let contextUsage: any = null;
 	export let queuedCount = 0;
 	export let taskCount = 0;
@@ -131,10 +137,15 @@
 
 	<div
 		slot="content"
-		class="app-dropdown-menu z-50 w-80 max-w-[calc(100vw-1rem)] rounded-xl border border-base-100 bg-base-0 px-3 py-2 text-xs text-base-600 shadow-lg dark:border-base-800 dark:bg-base-850 dark:text-base-400"
+		class="app-dropdown-menu z-50 w-96 max-w-[calc(100vw-1rem)] rounded-xl border border-base-100 bg-base-0 px-3 py-2 text-xs text-base-600 shadow-lg dark:border-base-800 dark:bg-base-850 dark:text-base-400"
 	>
 		<div class="mb-0.5 text-base-400 dark:text-base-500">{$i18n.t('Status')}</div>
 		<StatusDetails
+			{history}
+			{params}
+			{contextCompactionEnabled}
+			{manualCompacting}
+			{manualCompactionFailed}
 			{contextUsage}
 			{queuedCount}
 			{taskCount}

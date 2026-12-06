@@ -437,6 +437,7 @@
 		serverUsage: {
 			current_message_id?: string;
 			compaction_summary?: string;
+			compaction_count?: number;
 			estimated_tokens?: number;
 		} | null = null
 	) => {
@@ -466,9 +467,10 @@
 			threshold,
 			percent: threshold > 0 ? Math.max(0, Math.round((estimatedTokens / threshold) * 100)) : null,
 			source: 'estimated',
-			...(serverUsage?.current_message_id === chatHistory.currentId
+			...(messages.some((message) => message.id === serverUsage?.current_message_id)
 				? {
 						compaction_summary: serverUsage.compaction_summary,
+						compaction_count: serverUsage.compaction_count,
 						current_message_id: serverUsage.current_message_id
 					}
 				: {})
@@ -6119,6 +6121,11 @@
 {#snippet renderChatStatus()}
 	<ChatStatus
 		chatId={$chatId}
+		{history}
+		{params}
+		{contextCompactionEnabled}
+		manualCompacting={compacting && compactingChatId === $chatId}
+		manualCompactionFailed={manualCompactionFailed && compactingChatId === $chatId}
 		{contextUsage}
 		queuedCount={messageQueue.length}
 		taskCount={chatTasks.length}

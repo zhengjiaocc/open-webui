@@ -4,6 +4,7 @@ import {
 	estimateMessagesTokens,
 	estimateTokens,
 	getActiveContext,
+	getCompactionHistory,
 	getCompactionState
 } from './contextUsage';
 
@@ -15,6 +16,32 @@ const round = (id: string) => [
 ];
 
 describe('compaction visibility and active context', () => {
+	it('lists all saved compactions and deduplicates the automatic response marker', () => {
+		const checkpoints = Array.from({ length: 7 }, (_, i) => ({
+			id: `u${i}`,
+			contextSummary: `summary ${i}`
+		}));
+		const messages = [
+			...checkpoints,
+			{
+				id: 'a',
+				output: [
+					{ id: 'cc1', type: 'open_webui:context_compaction', call_id: 'call1', summary: 'tool 1' },
+					{ id: 'cc2', type: 'open_webui:context_compaction', call_id: 'call2', summary: 'tool 2' },
+					{
+						id: 'cc3',
+						type: 'open_webui:context_compaction',
+						status: 'completed',
+						summary: 'summary 6'
+					}
+				]
+			}
+		];
+		expect(getCompactionHistory(messages)).toHaveLength(9);
+		expect(
+			getCompactionHistory(messages).filter((event) => event.kind === 'tool_loop')
+		).toHaveLength(2);
+	});
 	it('shows idle, running and failed without treating stopped progress as still running', () => {
 		expect(getCompactionState([{ content: 'hello' }]).status).toBe('idle');
 		for (const [status, done, expected] of [

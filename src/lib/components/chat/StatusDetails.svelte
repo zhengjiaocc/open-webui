@@ -1,6 +1,9 @@
 <script lang="ts">
 	import { getContext } from 'svelte';
-	import { copyToClipboard } from '$lib/utils';
+	import { copyToClipboard, createMessagesList } from '$lib/utils';
+	import { getCompactionState, type ContextHistory } from '$lib/utils/contextUsage';
+	import CompactionDetails from './CompactionDetails.svelte';
+	import Spinner from '$lib/components/common/Spinner.svelte';
 
 	const i18n = getContext<any>('i18n');
 
@@ -9,6 +12,16 @@
 	export let taskCount = 0;
 	export let chatId = '';
 	export let onCompact: (() => void) | undefined = undefined;
+	export let history: ContextHistory = { currentId: null, messages: {} };
+	export let params: Record<string, unknown> = {};
+	export let contextCompactionEnabled = false;
+	export let manualCompacting = false;
+	export let manualCompactionFailed = false;
+	$: messages = createMessagesList(history, history.currentId);
+	$: compaction = getCompactionState(messages);
+	$: compacting = manualCompacting || compaction.status === 'in_progress';
+	$: compactionFailed = manualCompactionFailed || compaction.status === 'failed';
+	$: hasSummary = !!compaction.summary || (contextUsage?.compaction_count ?? 0) > 0;
 
 	let copied = false;
 
@@ -103,5 +116,18 @@
 				{taskCount}
 			</span>
 		</div>
+	{/if}
+	{#if contextCompactionEnabled && history.currentId}
+		<div role="status" class="flex items-center gap-1.5 pt-1 text-base-500">
+			{#if compacting}<Spinner className="size-3" />{/if}
+			{compacting
+				? $i18n.t('Compacting context')
+				: compactionFailed
+					? $i18n.t('Context compaction failed')
+					: hasSummary
+						? $i18n.t('Context compacted')
+						: $i18n.t('Context not compacted')}
+		</div>
+		<CompactionDetails {chatId} currentId={history.currentId} {messages} {params} />
 	{/if}
 </div>

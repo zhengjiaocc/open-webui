@@ -305,11 +305,79 @@ async def get_chat_context_usage(chat: Any, model_id: str | None = None) -> dict
     if model_id:
         params['model'] = model_id
     threshold = _resolve_token_threshold(config['token_threshold'], config['token_cap'], {'params': params})
+    compaction_count = len(_compaction_history(messages))
     messages, summary = _apply_latest_summary_checkpoint(messages)
     return {
         **_build_context_usage(_estimate_request_tokens(messages, '', summary), threshold),
         'compaction_summary': summary,
         'current_message_id': current_id,
+        'compaction_count': compaction_count,
+    }
+
+
+def _compaction_history(messages: list[dict]) -> list[dict]:
+    """Saved evidence on one branch, not an exact historical audit log."""
+    events = []
+    checkpoints = {value for message in messages if (value := _get_context_summary_from_message(message))}
+    for message in messages:
+        if summary := _get_context_summary_from_message(message):
+            events.append(
+                {
+                    'id': f'checkpoint:{message.get("id")}',
+                    'message_id': message.get('id'),
+                    'kind': 'checkpoint',
+                    'summary': summary,
+                    'summary_chars': len(summary),
+                    'timestamp': message.get('timestamp'),
+                    'timestamp_is_boundary': True,
+                }
+            )
+        for index, item in enumerate(message.get('output') or []):
+            if item.get('type') != 'open_webui:context_compaction' or not item.get('summary'):
+                continue
+            if item.get('status') in {'failed', 'in_progress'}:
+                continue
+            # Automatic completion is displayed again on the response. It is the
+            # same event as the saved checkpoint, not another compaction.
+            if not item.get('call_id') and item['summary'] in checkpoints:
+                continue
+            events.append(
+                {
+                    'id': item.get('id') or f'output:{message.get("id")}:{index}',
+                    'message_id': message.get('id'),
+                    'kind': 'tool_loop' if item.get('call_id') else 'automatic',
+                    'summary': item['summary'],
+                    'summary_chars': len(item['summary']),
+                    'timestamp': message.get('timestamp'),
+                    'timestamp_is_boundary': True,
+                }
+            )
+    return events
+
+
+async def get_chat_compaction_details(chat: Any, current_id: str | None = None) -> dict:
+    config = await _load_config()
+    data = chat.chat or {}
+    history = data.get('history') or {}
+    messages_map = await Chats.get_messages_map_by_chat_id(chat.id) or history.get('messages') or {}
+    current_id = current_id or getattr(chat, 'current_message_id', None) or history.get('currentId')
+    if current_id and current_id not in messages_map:
+        raise ValueError('Unknown chat branch')
+    messages = get_message_list(messages_map, current_id)
+    custom = (data.get('params') or {}).get('compact_prompt_template')
+    custom = custom if isinstance(custom, str) and custom.strip() else ''
+    configured = config['prompt_template']
+    prompt = _resolve_prompt_template(configured, {'compact_prompt_template': custom})
+    events = _compaction_history(messages)
+    return {
+        'current_message_id': current_id,
+        'events': events,
+        'count': len(events),
+        'prompt': {
+            'source': 'chat' if custom else 'global' if configured.strip() else 'default',
+            'template': prompt.strip() or DEFAULT_CONTEXT_COMPACTION_PROMPT,
+            'historical_snapshots_available': False,
+        },
     }
 
 

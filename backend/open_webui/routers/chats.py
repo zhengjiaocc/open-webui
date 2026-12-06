@@ -58,7 +58,7 @@ from open_webui.utils.access_control import has_permission, validate_access_gran
 from open_webui.utils.access_control.folders import has_folder_move_access, has_folder_write_access
 from open_webui.utils.auth import bearer_security, get_admin_user, get_current_user, get_verified_user
 from open_webui.utils.chat_fork import build_fork_history
-from open_webui.utils.context_compaction import compact_chat_branch, get_chat_context_usage
+from open_webui.utils.context_compaction import compact_chat_branch, get_chat_context_usage, get_chat_compaction_details
 from open_webui.utils.json_codec import JSONCodec
 from open_webui.utils.misc import get_message_list
 from open_webui.utils.models import get_all_models
@@ -1402,6 +1402,22 @@ async def get_user_chat_list_by_tag_name(
 
 
 # Compact Chat
+
+
+@router.get('/{id}/compactions')
+async def get_compactions_by_chat_id(
+    id: str,
+    current_id: str | None = None,
+    user=Depends(get_verified_user),
+    db: AsyncSession = Depends(get_async_session),
+):
+    chat = await Chats.get_accessible_chat_by_id(id, user, db=db)
+    if not chat:
+        raise HTTPException(status_code=404, detail='Chat not found')
+    try:
+        return await get_chat_compaction_details(chat, current_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail='Unknown chat branch')
 
 
 @router.post('/{id}/compact')

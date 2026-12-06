@@ -27,11 +27,13 @@ Validation: `python backend/tests/test_chat_compaction_prompt.py`.
 
 ## Compaction visibility
 
-When compaction is enabled, chats with messages show a persistent row above the
-composer: not compacted, compacting, completed, or failed. A completed checkpoint
-provides a summary dialog; the row follows the selected branch and survives a
-reload by reading saved message checkpoints and tool-loop output. Manual
-compaction shows progress in the same row. A stopped progress item is not shown
+When compaction is enabled, the chat's Status popover shows whether context is
+not compacted, compacting, completed, or failed. The selected branch's compaction
+history appears as a scrollable list below its context usage and chat ID. Each
+record expands inline to show its summary. The current saved prompt and its
+source appear in a separate disclosure above the list. This replaces the row
+above the composer, leaving the message input unobstructed. Manual compaction
+shows progress in the Status popover too. A stopped progress item is not shown
 as running after the reply finishes. Automatic success markers stay in the reply
 instead of disappearing as soon as summarization finishes.
 
@@ -45,3 +47,22 @@ Additional checks:
 `python backend/tests/test_compaction_visibility.py`,
 `python backend/tests/test_deepseek_compaction.py`, and
 `npx vitest run src/lib/utils/contextUsage.test.ts`.
+
+### History and prompt details
+
+The existing Status button opens **Compaction history (count)** and **Current
+compaction prompt** directly inside its popover. The `/status` panel reuses the
+same list. A read-only, authenticated
+`GET /api/v1/chats/{id}/compactions?current_id=...` resolves only an accessible
+chat and a message belonging to it. It returns the selected branch's saved
+checkpoints/tool-loop summaries and the currently configured prompt template,
+without expanding any template variables into message bodies. This explicit
+request loads history independently of transcript pagination.
+
+Counts describe saved evidence, not a guaranteed historical execution count:
+checkpoints may have been overwritten, and old runs did not preserve an audit
+log or prompt snapshots. Automatic response labels duplicating a whole-message
+checkpoint are counted once. The listed timestamps belong to associated messages,
+not necessarily to the time compaction ran. The prompt disclosure identifies chat/global/
+built-in configuration and describes the next compaction, not historical prompts.
+No existing conversations or summary contents need to be edited or regenerated.

@@ -130,7 +130,6 @@
 	import QueuedMessageItem from './MessageInput/QueuedMessageItem.svelte';
 	import TaskList from './Messages/ResponseMessage/TaskList.svelte';
 	import StatusDetails from './StatusDetails.svelte';
-	import ContextCompactionStatus from './ContextCompactionStatus.svelte';
 	import { getChatContext } from '$lib/components/chat/context';
 	import { machineIdOf } from '$lib/utils/machines';
 
@@ -2150,15 +2149,6 @@
 							</div>
 						{/if}
 
-						{#if contextCompactionEnabled && history?.currentId}
-							<ContextCompactionStatus
-								{history}
-								contextUsage={$statusContextUsage}
-								{manualCompacting}
-								{manualCompactionFailed}
-							/>
-						{/if}
-
 						<!-- Task list display -->
 						{#if isActive && chatTasks.length > 0}
 							<div class="mx-1">
@@ -2205,6 +2195,11 @@
 
 								<div class="px-3 pb-2">
 									<StatusDetails
+										{history}
+										{params}
+										{contextCompactionEnabled}
+										{manualCompacting}
+										{manualCompactionFailed}
 										contextUsage={$statusContextUsage}
 										queuedCount={messageQueue.length}
 										taskCount={chatTasks.length}
