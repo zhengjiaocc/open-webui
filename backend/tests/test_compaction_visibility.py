@@ -211,6 +211,33 @@ class CompactionVisibilityTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 await self.ns['get_chat_compaction_details'](SimpleNamespace(id='chat', chat={}), 'other-chat-id')
 
+    async def test_failed_compaction_is_not_retried_within_the_same_request(self):
+        from dataclasses import dataclass
+
+        source = Path(__file__).resolve().parents[1] / 'open_webui/utils/context_compaction.py'
+        names = {'split_messages', 'MessageSplit'}
+        nodes = [
+            node
+            for node in ast.parse(source.read_text(encoding='utf-8')).body
+            if isinstance(node, (ast.AsyncFunctionDef, ast.ClassDef)) and node.name in names
+        ]
+        config = {'enable': True, 'token_threshold': 50000, 'token_cap': 400000, 'retention_percentage': 40}
+        ns = {
+            **self.ns,
+            'dataclass': dataclass,
+            '_load_config': AsyncMock(return_value=config),
+            '_resolve_token_threshold': lambda *args: 50000,
+            '_estimate_request_tokens': lambda *args: 60000,
+            '_find_compaction_boundary': lambda *args: 1,
+        }
+        exec(compile(ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[])), str(source), 'exec'), ns)
+        messages = [{'role': 'user', 'content': 'old'}, {'role': 'user', 'content': 'new'}]
+        failed = await ns['split_messages'](messages, {'context_compaction_failed': True})
+        self.assertEqual(failed.compacted, [])
+        self.assertEqual(failed.messages, messages)
+        fresh = await ns['split_messages'](messages, {})
+        self.assertEqual(len(fresh.compacted), 1)
+
     async def test_details_route_checks_access_before_reading_history(self):
         source = Path(__file__).resolve().parents[1] / 'open_webui/routers/chats.py'
         function = next(

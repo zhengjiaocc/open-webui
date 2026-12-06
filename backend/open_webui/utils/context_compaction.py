@@ -73,6 +73,10 @@ async def split_messages(messages: list[dict], metadata: dict, system_prompt: st
     messages = messages[1:] if system_messages else messages
 
     messages, summary = _apply_latest_summary_checkpoint(messages)
+    # A failed summarizer must not be retried after every tool call in this reply.
+    # Keep any existing checkpoint, and allow a fresh attempt on the next request.
+    if metadata.get('context_compaction_failed'):
+        return MessageSplit(system_messages, summary, [], messages)
     system_prompt = system_prompt or (get_content_from_message(system_messages[0]) if system_messages else '')
     token_threshold = _resolve_token_threshold(config['token_threshold'], config['token_cap'], metadata)
     if token_threshold <= 0 or _estimate_request_tokens(messages, system_prompt, summary) <= token_threshold:
@@ -102,19 +106,23 @@ async def compact_messages(
 
     config = await _load_config()
     snapshot = _compaction_snapshot(config['prompt_template'], metadata.get('params') or {}, model_id)
-    new_summary = await _generate_summary(
-        request,
-        form_data,
-        user,
-        model_id,
-        models,
-        split.compacted,
-        split.messages,
-        split.summary,
-        snapshot['prompt_template'],
-        bypass_system_prompt,
-        snapshot=snapshot,
-    )
+    try:
+        new_summary = await _generate_summary(
+            request,
+            form_data,
+            user,
+            model_id,
+            models,
+            split.compacted,
+            split.messages,
+            split.summary,
+            snapshot['prompt_template'],
+            bypass_system_prompt,
+            snapshot=snapshot,
+        )
+    except Exception:
+        metadata['context_compaction_failed'] = True
+        raise
     snapshot['completed_at'] = time.time()
     metadata['last_compaction'] = snapshot
 
@@ -674,14 +682,10 @@ async def _generate_summary(
             snapshot['method'] = 'summary_prompt'
         return text
 
-    parts = [summary] if summary else []
-    for message in compacted:
-        content = get_content_from_message(message)
-        if content:
-            parts.append(f'- {message.get("role", "unknown")}: {content[:500]}')
-    if snapshot is not None:
-        snapshot['method'] = 'text_fallback'
-    return '\n'.join(parts)[:4000]
+    # An API error or empty response is not a usable summary. Truncating the
+    # previous summary and message snippets to 4000 chars silently loses history.
+    # Let the caller retain the original context and show a failed compaction.
+    raise ValueError('Context compaction returned no usable summary; original context retained')
 
 
 def _message_prefix(message: dict) -> str:
@@ -703,6 +707,8 @@ def _response_text(response: Any) -> str:
             return ''
 
     if not isinstance(response, dict):
+        return ''
+    if response.get('error') or response.get('detail'):
         return ''
 
     choices = response.get('choices') or []

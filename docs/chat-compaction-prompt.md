@@ -82,3 +82,16 @@ the same snapshot. The history API deduplicates matching run IDs.
 Existing records remain explicitly marked as missing prompt/model snapshots;
 current configuration is never substituted for historical evidence. Reading the
 modal is read-only and does not regenerate summaries or execute compaction.
+
+### Summarizer failure handling
+
+A provider error or empty summary no longer commits a truncated 4000-character
+local-text fallback as a successful checkpoint. Automatic compaction retains the
+existing context and shows failure; manual compaction returns an error without
+saving a replacement. A request-local failure flag prevents repeated summarizer
+attempts during subsequent tool calls in that same reply. The next request can
+retry after the provider recovers. Existing fallback records remain unchanged
+and labelled as fallback; they are not retroactively treated as model summaries.
+
+Regressions exercise empty/error responses, no checkpoint write on failure,
+request-local retry suppression, and a fresh request being allowed to compact.

@@ -182,7 +182,7 @@ class ChatCompactionPromptTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(snapshot['prompt_template'])
             self.assertNotIn('content', snapshot)
 
-    async def test_generator_records_actual_summary_model_and_text_fallback(self):
+    async def test_generator_records_actual_summary_model_and_rejects_empty_summary(self):
         source = ast.parse((ROOT / 'utils/context_compaction.py').read_text(encoding='utf-8'))
         function = next(
             node for node in source.body if isinstance(node, ast.AsyncFunctionDef) and node.name == '_generate_summary'
@@ -191,7 +191,7 @@ class ChatCompactionPromptTests(unittest.IsolatedAsyncioTestCase):
         function.body = [node for node in function.body if not isinstance(node, (ast.Import, ast.ImportFrom))]
         for response, expected_method in [
             ({'text': 'model summary'}, 'summary_prompt'),
-            ({'text': ''}, 'text_fallback'),
+            ({'text': ''}, None),
         ]:
             ns = {
                 'Any': object,
@@ -217,7 +217,7 @@ class ChatCompactionPromptTests(unittest.IsolatedAsyncioTestCase):
                 ns,
             )
             snapshot = {}
-            await ns['_generate_summary'](
+            invocation = ns['_generate_summary'](
                 SimpleNamespace(state=SimpleNamespace()),
                 None,
                 None,
@@ -229,8 +229,30 @@ class ChatCompactionPromptTests(unittest.IsolatedAsyncioTestCase):
                 'TEMPLATE',
                 snapshot=snapshot,
             )
+            if expected_method is None:
+                with self.assertRaisesRegex(ValueError, 'no usable summary'):
+                    await invocation
+                self.assertNotIn('method', snapshot)
+            else:
+                await invocation
             self.assertEqual(snapshot['model'], 'dedicated')
-            self.assertEqual(snapshot['method'], expected_method)
+            if expected_method is not None:
+                self.assertEqual(snapshot['method'], expected_method)
+
+    async def test_failed_summary_does_not_persist_a_checkpoint(self):
+        self.summary.side_effect = ValueError('no usable summary')
+        metadata = {'chat_id': 'saved-chat', 'message_id': None}
+        split = SimpleNamespace(
+            compacted=[{'role': 'user', 'content': 'old'}],
+            messages=[{'id': 'u', 'role': 'user', 'content': 'new'}],
+            system_messages=[],
+            summary='existing',
+        )
+        with self.assertRaises(ValueError):
+            await self.ns['compact_messages'](None, None, None, split, metadata, 'model', {})
+        self.assertTrue(metadata['context_compaction_failed'])
+        self.chats.upsert_message_to_chat_by_id_and_message_id.assert_not_awaited()
+        self.assertNotIn('last_compaction', metadata)
 
     def test_custom_template_is_removed_from_provider_parameters(self):
         load_functions('utils/payload.py', ['apply_params_to_form_data', 'remove_open_webui_params'], self.ns)
