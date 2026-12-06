@@ -683,18 +683,6 @@ async def _generate_summary(
         if 'options' in custom:
             payload['options'] = {**(payload.get('options') or {}), **custom.pop('options')}
         payload.update(custom)
-        thinking = compaction_params.get('compact_thinking')
-        if thinking in ('disabled', 'enabled'):
-            enabled = thinking == 'enabled'
-            if models[task_model_id].get('owned_by') == 'ollama':
-                payload.setdefault('options', {})['think'] = enabled
-            else:
-                payload['thinking'] = {'type': thinking}
-                payload['enable_thinking'] = enabled
-                effort = payload.get('reasoning_effort')
-                payload['reasoning_effort'] = (
-                    (effort if effort and effort != 'none' else 'medium') if enabled else 'none'
-                )
         return payload
 
     metadata = {

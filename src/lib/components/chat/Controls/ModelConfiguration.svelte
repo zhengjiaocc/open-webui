@@ -33,7 +33,6 @@
 				slot="content"
 				class="pt-1 pb-1 text-xs [&_label]:truncate [&_label]:pb-1 [&_label]:-mb-1 [&_label+div]:shrink-0 [&_.inline-tooltip_label]:cursor-help!"
 			>
-				<slot name="parameters" />
 				<div class="[&>div]:space-y-0 [&>div>div]:py-0">
 					<AdvancedParams {admin} custom={true} {compaction} bind:params {onParamChange} />
 				</div>

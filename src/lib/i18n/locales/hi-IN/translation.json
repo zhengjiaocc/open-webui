@@ -4750,8 +4750,6 @@
 	"The voice model chooses when to play a gesture using its name and description.": "वॉइस मॉडल जेस्चर के नाम और विवरण के आधार पर तय करता है कि उसे कब चलाना है.",
 	"There was an error syncing your stats. Please try again.": "आपके आँकड़े सिंक करते समय त्रुटि हुई. कृपया फिर प्रयास करें.",
 	"These settings are read from environment variables and cannot be edited here while {{ENV_VAR}} is disabled.": "ये सेटिंग्स परिवेश वेरिएबल से पढ़ी जाती हैं और {{ENV_VAR}} अक्षम होने पर यहाँ संपादित नहीं की जा सकतीं.",
-	"Thinking controls depend on provider support. An explicit thinking mode takes priority over custom thinking parameters.": "",
-	"Thinking Mode": "",
 	"thinking, output_config": "thinking, output_config",
 	"Thinking...": "सोच रहा है...",
 	"This action cannot be undone. Do you wish to continue?": "यह कार्रवाई वापस नहीं ली जा सकती. क्या आप जारी रखना चाहते हैं?",

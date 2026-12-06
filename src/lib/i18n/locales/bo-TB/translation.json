@@ -4721,8 +4721,6 @@
 	"The voice model chooses when to play a gesture using its name and description.": "སྐད་ཀྱི་དཔེ་དབྱིབས་ཀྱིས་ལག་བརྡའི་མིང་དང་འགྲེལ་བཤད་སྤྱད་ནས་ལག་བརྡ་ནམ་སྟོན་དགོས་པ་འདེམས་ཀྱི་ཡོད།",
 	"There was an error syncing your stats. Please try again.": "ཁྱེད་ཀྱི་བསྡོམས་རྩིས་མཉམ་སྡེབ་སྐབས་ནོར་འཁྲུལ་བྱུང་། བསྐྱར་དུ་ཚོད་ལྟ་བྱེད་རོགས།",
 	"These settings are read from environment variables and cannot be edited here while {{ENV_VAR}} is disabled.": "སྒྲིག་འགོད་འདི་དག་ཁོར་ཡུག་འགྱུར་ཚད་ནས་ཀློག་གི་ཡོད། {{ENV_VAR}} བཀག་ཡོད་སྐབས་འདིར་ཞུ་དག་བྱེད་མི་ཐུབ།",
-	"Thinking controls depend on provider support. An explicit thinking mode takes priority over custom thinking parameters.": "",
-	"Thinking Mode": "",
 	"thinking, output_config": "thinking, output_config",
 	"Thinking...": "བསམ་བཞིན་པ།...",
 	"This action cannot be undone. Do you wish to continue?": "བྱ་སྤྱོད་འདི་ཕྱིར་ལྡོག་བྱེད་མི་ཐུབ། ཁྱེད་མུ་མཐུད་འདོད་ཡོད་དམ།",

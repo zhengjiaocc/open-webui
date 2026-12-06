@@ -1304,7 +1304,7 @@ async def chat_completion(
         saved_compaction_params = ((existing_chat.chat or {}).get('params') or {}) if existing_chat else {}
         chat_compaction_params = {
             key: request_params.get(key, saved_compaction_params.get(key))
-            for key in ('compact_model', 'compact_model_params', 'compact_thinking')
+            for key in ('compact_model', 'compact_model_params')
         }
         # Also when the user answers or writes in the sub-agent's own chat.
         request.state.subagent = bool(existing_chat and (existing_chat.meta or {}).get('type') == 'subagent')

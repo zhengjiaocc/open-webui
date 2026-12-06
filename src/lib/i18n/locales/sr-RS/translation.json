@@ -4779,8 +4779,6 @@
 	"The voice model chooses when to play a gesture using its name and description.": "Гласовни модел бира када ће извести гест на основу његовог назива и описа.",
 	"There was an error syncing your stats. Please try again.": "Дошло је до грешке при синхронизацији ваше статистике. Покушајте поново.",
 	"These settings are read from environment variables and cannot be edited here while {{ENV_VAR}} is disabled.": "Ова подешавања се читају из променљивих окружења и не могу се овде мењати док је променљива {{ENV_VAR}} онемогућена.",
-	"Thinking controls depend on provider support. An explicit thinking mode takes priority over custom thinking parameters.": "",
-	"Thinking Mode": "",
 	"thinking, output_config": "thinking, output_config",
 	"Thinking...": "Размишљам...",
 	"This action cannot be undone. Do you wish to continue?": "Ова радња се не може опозвати. Да ли желите наставити?",

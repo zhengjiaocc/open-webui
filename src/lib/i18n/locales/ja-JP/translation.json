@@ -4737,8 +4737,6 @@
 	"The voice model chooses when to play a gesture using its name and description.": "音声モデルは、ジェスチャーの名前と説明をもとに再生するタイミングを判断します。",
 	"There was an error syncing your stats. Please try again.": "統計の同期中にエラーが発生しました。もう一度お試しください。",
 	"These settings are read from environment variables and cannot be edited here while {{ENV_VAR}} is disabled.": "これらの設定は環境変数から読み込まれており、{{ENV_VAR}} が無効な間はここで編集できません。",
-	"Thinking controls depend on provider support. An explicit thinking mode takes priority over custom thinking parameters.": "",
-	"Thinking Mode": "",
 	"thinking, output_config": "thinking, output_config",
 	"Thinking...": "思考中...",
 	"This action cannot be undone. Do you wish to continue?": "このアクションは取り消し不可です。続けますか？",

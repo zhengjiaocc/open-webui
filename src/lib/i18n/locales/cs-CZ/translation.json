@@ -4808,8 +4808,6 @@
 	"The voice model chooses when to play a gesture using its name and description.": "Hlasový model podle názvu a popisu gesta rozhoduje, kdy ho přehraje.",
 	"There was an error syncing your stats. Please try again.": "Při synchronizaci statistik došlo k chybě. Zkuste to znovu.",
 	"These settings are read from environment variables and cannot be edited here while {{ENV_VAR}} is disabled.": "Tato nastavení se načítají z proměnných prostředí a nelze je zde upravovat, dokud je nastavení {{ENV_VAR}} vypnuté.",
-	"Thinking controls depend on provider support. An explicit thinking mode takes priority over custom thinking parameters.": "",
-	"Thinking Mode": "",
 	"thinking, output_config": "thinking, output_config",
 	"Thinking...": "Přemýšlím...",
 	"This action cannot be undone. Do you wish to continue?": "Tuto akci nelze vrátit zpět. Přejete si pokračovat?",

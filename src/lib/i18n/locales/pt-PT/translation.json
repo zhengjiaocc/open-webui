@@ -4779,8 +4779,6 @@
 	"The voice model chooses when to play a gesture using its name and description.": "O modelo de voz escolhe quando reproduzir um gesto com base no nome e na descrição do gesto.",
 	"There was an error syncing your stats. Please try again.": "Ocorreu um erro ao sincronizar suas estatísticas. Por favor, tente novamente.",
 	"These settings are read from environment variables and cannot be edited here while {{ENV_VAR}} is disabled.": "Estas definições são lidas a partir de variáveis de ambiente e não podem ser editadas aqui enquanto {{ENV_VAR}} estiver desativado.",
-	"Thinking controls depend on provider support. An explicit thinking mode takes priority over custom thinking parameters.": "",
-	"Thinking Mode": "",
 	"thinking, output_config": "thinking, output_config",
 	"Thinking...": "A pensar...",
 	"This action cannot be undone. Do you wish to continue?": "Esta ação não pode ser desfeita. Deseja continuar?",

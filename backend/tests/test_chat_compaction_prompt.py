@@ -175,9 +175,8 @@ class ChatCompactionPromptTests(unittest.IsolatedAsyncioTestCase):
         saved = {
             'compact_model': 'summary-model',
             'compact_model_params': {'temperature': 0},
-            'compact_thinking': 'disabled',
         }
-        cleared = {'compact_model': '', 'compact_model_params': {}, 'compact_thinking': ''}
+        cleared = {'compact_model': '', 'compact_model_params': {}}
         for request, chat, expected in [
             ({}, SimpleNamespace(chat={'params': saved}), saved),
             (cleared, SimpleNamespace(chat={'params': saved}), cleared),
@@ -403,7 +402,12 @@ class ChatCompactionPromptTests(unittest.IsolatedAsyncioTestCase):
                 'compact_model_params': {
                     'temperature': 0,
                     'max_tokens': 8192,
-                    'custom_params': {'top_p': '0.7', 'thinking': '{"type":"enabled"}', 'reasoning_effort': 'high'},
+                    'custom_params': {
+                        'top_p': '0.7',
+                        'thinking': '{"type":"enabled"}',
+                        'reasoning_effort': 'high',
+                        'think': 'false',
+                    },
                 },
             }
             original = copy.deepcopy(chat_params)
@@ -434,14 +438,11 @@ class ChatCompactionPromptTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(options['max_tokens'], 8192)
             self.assertEqual(options['top_p'], 0.7)
             self.assertEqual(options['seed'], 42)
-            if provider == 'ollama':
-                self.assertFalse(options['think'])
-            elif thinking:
-                self.assertEqual(payload['thinking'], {'type': thinking})
-                self.assertEqual(payload['enable_thinking'], thinking == 'enabled')
-                self.assertEqual(payload['reasoning_effort'], 'high' if thinking == 'enabled' else 'none')
-            else:
-                self.assertEqual(payload['thinking'], {'type': 'enabled'})
+            # A saved legacy switch must never rewrite provider-specific parameters.
+            self.assertEqual(options['thinking'], {'type': 'enabled'})
+            self.assertEqual(options['reasoning_effort'], 'high')
+            self.assertFalse(options['think'])
+            self.assertNotIn('enable_thinking', options)
             self.assertFalse(payload['stream'])
             self.assertEqual(chat_params, original)
             self.assertEqual(shared['custom_params']['seed'], '42')

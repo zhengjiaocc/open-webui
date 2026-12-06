@@ -4750,8 +4750,6 @@
 	"The voice model chooses when to play a gesture using its name and description.": "ئاۋاز مودېلى ئىشارەتنىڭ نامى ۋە چۈشەندۈرۈشىگە ئاساسەن ئۇنى قاچان قويۇشنى تاللايدۇ.",
 	"There was an error syncing your stats. Please try again.": "ئىستاتىستىكىڭىزنى ماس-قەدەملەشتە خاتالىق كۆرۈلدى. قايتا سىناڭ.",
 	"These settings are read from environment variables and cannot be edited here while {{ENV_VAR}} is disabled.": "بۇ تەڭشەكلەر مۇھىت ئۆزگەرگۈچىلىرىدىن ئوقۇلىدۇ، {{ENV_VAR}} چەكلەنگەن ۋاقىتتا بۇ يەردە تەھرىرلىگىلى بولمايدۇ.",
-	"Thinking controls depend on provider support. An explicit thinking mode takes priority over custom thinking parameters.": "",
-	"Thinking Mode": "",
 	"thinking, output_config": "thinking, output_config",
 	"Thinking...": "ئويلاۋاتىدۇ...",
 	"This action cannot be undone. Do you wish to continue?": "بۇ ھەرىكەت ئەسلىگە كەلتۈرگىلى بولمايدۇ. داۋاملاشامسىز؟",

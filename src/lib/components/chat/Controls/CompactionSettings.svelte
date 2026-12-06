@@ -35,7 +35,6 @@
 		(model) => model.owned_by !== 'machine' && model.owned_by !== 'terminal'
 	);
 	$: selectedModel = typeof params.compact_model === 'string' ? params.compact_model : '';
-	$: thinking = typeof params.compact_thinking === 'string' ? params.compact_thinking : '';
 	$: prompt =
 		typeof params.compact_prompt_template === 'string' ? params.compact_prompt_template : '';
 	$: modelParams = (params.compact_model_params ?? {}) as Record<string, unknown>;
@@ -83,27 +82,6 @@
 					>{/each}
 			</SettingsSelect>
 		</label>
-	</div>
-	<div slot="parameters" class="space-y-2 pb-2">
-		<label class="block space-y-1 text-xs">
-			<span>{$i18n.t('Thinking Mode')}</span>
-			<SettingsSelect
-				value={thinking}
-				className="w-full"
-				ariaLabel={$i18n.t('Thinking Mode')}
-				on:change={(event) =>
-					update('compact_thinking', (event.currentTarget as HTMLSelectElement).value)}
-			>
-				<option value="">{$i18n.t('Default')}</option><option value="disabled"
-					>{$i18n.t('Off')}</option
-				><option value="enabled">{$i18n.t('On')}</option>
-			</SettingsSelect>
-		</label>
-		<p class="text-xs text-base-500 dark:text-base-400">
-			{$i18n.t(
-				'Thinking controls depend on provider support. An explicit thinking mode takes priority over custom thinking parameters.'
-			)}
-		</p>
 	</div>
 	<p slot="promptHelp" class="text-xs text-base-500 dark:text-base-400">
 		{$i18n.t('Leave empty to use the global compaction prompt.')}
