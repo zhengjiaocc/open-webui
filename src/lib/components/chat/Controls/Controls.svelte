@@ -4,14 +4,21 @@
 	const i18n = getContext('i18n');
 
 	import XMark from '$lib/components/icons/XMark.svelte';
-	import AdvancedParams from '../Settings/Advanced/AdvancedParams.svelte';
+	import ModelConfiguration from './ModelConfiguration.svelte';
+	import { getChatContext } from '$lib/components/chat/context';
 	import Valves from '$lib/components/chat/Controls/Valves.svelte';
 	import FileItem from '$lib/components/common/FileItem.svelte';
 	import Collapsible from '$lib/components/common/Collapsible.svelte';
 	import CompactionSettings from './CompactionSettings.svelte';
 
-	import { config, user, settings } from '$lib/stores';
-	export let models = [];
+	import { config, user } from '$lib/stores';
+	export let selectedModels: string[] = [];
+	const { models: availableModels } = getChatContext();
+	$: currentModelNames = selectedModels
+		.map((id) => ($availableModels ?? []).find((model) => model.id === id)?.name || id)
+		.join(', ');
+	$: paramsAllowed = $user?.role === 'admin' || ($user?.permissions.chat?.params ?? true);
+	$: promptAllowed = $user?.role === 'admin' || ($user?.permissions.chat?.system_prompt ?? true);
 	export let chatFiles = [];
 	export let params: Record<string, any> = {};
 	export let onParamChange: (key: string, value: unknown) => void = () => {};
@@ -28,16 +35,11 @@
 
 	let showFiles = getOpen('files');
 	let showValves = getOpen('valves', false);
-	let showSystemPrompt = getOpen('systemPrompt');
-	let showAdvancedParams = false;
+	let showConversationSettings = false;
 	let showCompactionSettings = false;
 
 	const compactSectionButtonClass =
 		'w-full py-1 text-xs font-normal text-base-500 hover:text-base-900 dark:text-base-400 dark:hover:text-base-100 transition cursor-pointer select-none';
-	const systemPromptTextareaClass =
-		'w-full resize-vertical rounded-lg border border-base-100/50 bg-base-50/40 px-2 py-1.5 text-xs text-base-700 outline-hidden transition-colors placeholder:text-base-300 focus:border-blue-400 dark:border-base-0/[0.04] dark:bg-base-0/[0.03] dark:text-base-300 dark:placeholder:text-base-700 dark:focus:border-blue-500';
-	const compactSystemPromptTextareaClass =
-		'w-full resize-vertical appearance-none bg-transparent py-1 text-xs outline-hidden focus:bg-transparent disabled:bg-transparent';
 </script>
 
 <div class=" dark:text-base-0">
@@ -109,31 +111,38 @@
 				</Collapsible>
 			{/if}
 
-			{#if $user?.role === 'admin' || ($user?.permissions.chat?.system_prompt ?? true)}
+			{#if paramsAllowed || promptAllowed}
 				<Collapsible
-					title={$i18n.t('System Prompt')}
-					bind:open={showSystemPrompt}
-					onChange={setOpen('systemPrompt')}
+					title={$i18n.t('Conversation Settings')}
+					bind:open={showConversationSettings}
 					buttonClassName={compactSectionButtonClass}
 					chevronClassName="size-2.5"
 					chevronStrokeWidth="2"
 				>
-					<div class="pt-1 pb-1" slot="content">
-						<textarea
-							bind:value={params.system}
-							on:change={() => onParamChange('system', params.system)}
-							class={($settings?.highContrastMode ?? false)
-								? systemPromptTextareaClass
-								: compactSystemPromptTextareaClass}
-							rows="3"
-							placeholder={$i18n.t('Enter system prompt')}
-							aria-label={$i18n.t('System Prompt')}
-						/>
+					<div slot="content">
+						<ModelConfiguration
+							bind:params
+							prompt={params.system ?? ''}
+							onPromptChange={(value) => {
+								params.system = value;
+								onParamChange('system', value);
+							}}
+							{onParamChange}
+							admin={$user?.role === 'admin'}
+							{paramsAllowed}
+							{promptAllowed}
+						>
+							<div slot="model" class="space-y-1 text-xs">
+								<span class="text-base-500">{$i18n.t('Model')}</span>
+								<div class="break-words text-base-700 dark:text-base-300">
+									{currentModelNames || $i18n.t('Current Model')}
+								</div>
+							</div>
+						</ModelConfiguration>
 					</div>
 				</Collapsible>
 			{/if}
-
-			{#if $config?.features?.enable_context_compaction && ($user?.role === 'admin' || ($user?.permissions.chat?.params ?? true))}
+			{#if $config?.features?.enable_context_compaction && paramsAllowed}
 				<Collapsible
 					title={$i18n.t('Compaction Settings')}
 					bind:open={showCompactionSettings}
@@ -142,31 +151,7 @@
 					chevronStrokeWidth="2"
 				>
 					<div slot="content">
-						<CompactionSettings bind:params {onParamChange} />
-					</div>
-				</Collapsible>
-			{/if}
-
-			{#if $user?.role === 'admin' || ($user?.permissions.chat?.params ?? true)}
-				<Collapsible
-					title={$i18n.t('Advanced Params')}
-					bind:open={showAdvancedParams}
-					buttonClassName={compactSectionButtonClass}
-					chevronClassName="size-2.5"
-					chevronStrokeWidth="2"
-				>
-					<div
-						class="pt-1 pb-1 text-xs [&_label]:truncate [&_label]:pb-1 [&_label]:-mb-1 [&_label+div]:shrink-0 [&_.inline-tooltip_label]:cursor-help!"
-						slot="content"
-					>
-						<div class="[&>div]:space-y-0 [&>div>div]:py-0">
-							<AdvancedParams
-								admin={$user?.role === 'admin'}
-								custom={true}
-								bind:params
-								{onParamChange}
-							/>
-						</div>
+						<CompactionSettings bind:params {onParamChange} admin={$user?.role === 'admin'} />
 					</div>
 				</Collapsible>
 			{/if}

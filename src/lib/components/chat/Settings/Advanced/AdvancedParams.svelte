@@ -16,6 +16,7 @@
 
 	export let admin = false;
 	export let custom = false;
+	export let compaction = false;
 	export let layout: 'stack' | 'grid' = 'stack';
 
 	const defaultParams = {
@@ -127,50 +128,10 @@
 		? 'grid grid-cols-1 gap-x-5 gap-y-1 pb-safe-bottom text-xs text-base-900 dark:text-base-100 sm:grid-cols-2 lg:grid-cols-3'
 		: 'space-y-1 pb-safe-bottom text-xs text-base-900 dark:text-base-100'}
 >
-	<div>
-		<Tooltip
-			content={$i18n.t('settings.personal.general.parameters.streamChatResponse.description')}
-			placement="top-start"
-			className="inline-tooltip"
-		>
-			<UserSettingRow
-				let:labelId
-				className="w-full py-0.5"
-				labelClassName="self-center font-normal underline decoration-dotted decoration-base-400/70 underline-offset-4 dark:decoration-base-500"
-			>
-				<span slot="label">
-					{$i18n.t('settings.personal.general.parameters.streamChatResponse.label')}
-				</span>
-				<button
-					id={`${labelId}-control`}
-					class="p-1 px-3 text-xs flex rounded-sm transition font-normal text-base-900 dark:text-base-100"
-					on:click={() => {
-						params.stream_response =
-							(params?.stream_response ?? null) === null
-								? true
-								: params.stream_response
-									? false
-									: null;
-						onParamChange('stream_response', params.stream_response);
-					}}
-					type="button"
-				>
-					{#if params.stream_response === true}
-						<span class="ml-2 self-center">{$i18n.t('On')}</span>
-					{:else if params.stream_response === false}
-						<span class="ml-2 self-center">{$i18n.t('Off')}</span>
-					{:else}
-						<span class="ml-2 self-center">{$i18n.t('Default')}</span>
-					{/if}
-				</button>
-			</UserSettingRow>
-		</Tooltip>
-	</div>
-
-	{#if admin}
+	{#if !compaction}
 		<div>
 			<Tooltip
-				content={$i18n.t('settings.personal.general.parameters.streamDeltaChunkSize.description')}
+				content={$i18n.t('settings.personal.general.parameters.streamChatResponse.description')}
 				placement="top-start"
 				className="inline-tooltip"
 			>
@@ -180,47 +141,143 @@
 					labelClassName="self-center font-normal underline decoration-dotted decoration-base-400/70 underline-offset-4 dark:decoration-base-500"
 				>
 					<span slot="label">
-						{$i18n.t('settings.personal.general.parameters.streamDeltaChunkSize.label')}
+						{$i18n.t('settings.personal.general.parameters.streamChatResponse.label')}
 					</span>
 					<button
 						id={`${labelId}-control`}
-						class="p-1 px-3 text-xs flex rounded-sm transition shrink-0 outline-hidden font-normal text-base-900 dark:text-base-100"
-						type="button"
+						class="p-1 px-3 text-xs flex rounded-sm transition font-normal text-base-900 dark:text-base-100"
 						on:click={() => {
-							params.stream_delta_chunk_size =
-								(params?.stream_delta_chunk_size ?? null) === null ? 1 : null;
-							onParamChange('stream_delta_chunk_size', params.stream_delta_chunk_size);
+							params.stream_response =
+								(params?.stream_response ?? null) === null
+									? true
+									: params.stream_response
+										? false
+										: null;
+							onParamChange('stream_response', params.stream_response);
 						}}
+						type="button"
 					>
-						{#if (params?.stream_delta_chunk_size ?? null) === null}
-							<span class="ml-2 self-center"> {$i18n.t('Default')} </span>
+						{#if params.stream_response === true}
+							<span class="ml-2 self-center">{$i18n.t('On')}</span>
+						{:else if params.stream_response === false}
+							<span class="ml-2 self-center">{$i18n.t('Off')}</span>
 						{:else}
-							<span class="ml-2 self-center"> {$i18n.t('Custom')} </span>
+							<span class="ml-2 self-center">{$i18n.t('Default')}</span>
 						{/if}
 					</button>
 				</UserSettingRow>
 			</Tooltip>
-
-			{#if (params?.stream_delta_chunk_size ?? null) !== null}
-				{@render rangeParam(
-					'stream_delta_chunk_size',
-					$i18n.t('settings.personal.general.parameters.streamDeltaChunkSize.label'),
-					1,
-					128,
-					1,
-					1,
-					undefined
-				)}
-			{/if}
 		</div>
-	{/if}
 
-	{#if admin && $config?.features?.enable_context_compaction}
+		{#if admin}
+			<div>
+				<Tooltip
+					content={$i18n.t('settings.personal.general.parameters.streamDeltaChunkSize.description')}
+					placement="top-start"
+					className="inline-tooltip"
+				>
+					<UserSettingRow
+						let:labelId
+						className="w-full py-0.5"
+						labelClassName="self-center font-normal underline decoration-dotted decoration-base-400/70 underline-offset-4 dark:decoration-base-500"
+					>
+						<span slot="label">
+							{$i18n.t('settings.personal.general.parameters.streamDeltaChunkSize.label')}
+						</span>
+						<button
+							id={`${labelId}-control`}
+							class="p-1 px-3 text-xs flex rounded-sm transition shrink-0 outline-hidden font-normal text-base-900 dark:text-base-100"
+							type="button"
+							on:click={() => {
+								params.stream_delta_chunk_size =
+									(params?.stream_delta_chunk_size ?? null) === null ? 1 : null;
+								onParamChange('stream_delta_chunk_size', params.stream_delta_chunk_size);
+							}}
+						>
+							{#if (params?.stream_delta_chunk_size ?? null) === null}
+								<span class="ml-2 self-center"> {$i18n.t('Default')} </span>
+							{:else}
+								<span class="ml-2 self-center"> {$i18n.t('Custom')} </span>
+							{/if}
+						</button>
+					</UserSettingRow>
+				</Tooltip>
+
+				{#if (params?.stream_delta_chunk_size ?? null) !== null}
+					{@render rangeParam(
+						'stream_delta_chunk_size',
+						$i18n.t('settings.personal.general.parameters.streamDeltaChunkSize.label'),
+						1,
+						128,
+						1,
+						1,
+						undefined
+					)}
+				{/if}
+			</div>
+		{/if}
+
+		{#if admin && $config?.features?.enable_context_compaction}
+			<div>
+				<Tooltip
+					content={$i18n.t(
+						'settings.personal.general.parameters.contextCompactionThreshold.description'
+					)}
+					placement="top-start"
+					className="inline-tooltip"
+				>
+					<UserSettingRow
+						let:labelId
+						className="w-full py-0.5"
+						labelClassName="self-center font-normal underline decoration-dotted decoration-base-400/70 underline-offset-4 dark:decoration-base-500"
+					>
+						<span slot="label">
+							{$i18n.t('settings.personal.general.parameters.contextCompactionThreshold.label')}
+						</span>
+						<button
+							id={`${labelId}-control`}
+							class="p-1 px-3 text-xs flex rounded-sm transition shrink-0 outline-hidden font-normal text-base-900 dark:text-base-100"
+							type="button"
+							on:click={() => {
+								params.compact_token_threshold =
+									(params?.compact_token_threshold ?? null) === null ? 80000 : null;
+								onParamChange('compact_token_threshold', params.compact_token_threshold);
+							}}
+						>
+							{#if (params?.compact_token_threshold ?? null) === null}
+								<span class="ml-2 self-center"> {$i18n.t('Default')} </span>
+							{:else}
+								<span class="ml-2 self-center"> {$i18n.t('Custom')} </span>
+							{/if}
+						</button>
+					</UserSettingRow>
+				</Tooltip>
+
+				{#if (params?.compact_token_threshold ?? null) !== null}
+					<div class="flex mt-0.5 space-x-2">
+						<div class=" flex-1">
+							<input
+								class="text-sm w-full bg-transparent outline-hidden outline-none font-normal text-base-900 dark:text-base-100"
+								type="number"
+								aria-label={$i18n.t(
+									'settings.personal.general.parameters.contextCompactionThreshold.label'
+								)}
+								placeholder={$i18n.t('Enter token threshold')}
+								value={params.compact_token_threshold}
+								on:change={(event) => setNumber('compact_token_threshold', event)}
+								autocomplete="off"
+								min="1"
+								step="1"
+							/>
+						</div>
+					</div>
+				{/if}
+			</div>
+		{/if}
+
 		<div>
 			<Tooltip
-				content={$i18n.t(
-					'settings.personal.general.parameters.contextCompactionThreshold.description'
-				)}
+				content={$i18n.t('settings.personal.general.parameters.functionCalling.description')}
 				placement="top-start"
 				className="inline-tooltip"
 			>
@@ -230,20 +287,72 @@
 					labelClassName="self-center font-normal underline decoration-dotted decoration-base-400/70 underline-offset-4 dark:decoration-base-500"
 				>
 					<span slot="label">
-						{$i18n.t('settings.personal.general.parameters.contextCompactionThreshold.label')}
+						{$i18n.t('settings.personal.general.parameters.functionCalling.label')}
+					</span>
+					<button
+						id={`${labelId}-control`}
+						class="p-1 px-3 text-xs flex rounded-sm transition font-normal text-base-900 dark:text-base-100"
+						on:click={() => {
+							if ((params?.function_calling ?? null) === null) {
+								params.function_calling = 'native';
+							} else if (params.function_calling === 'native') {
+								params.function_calling = 'legacy';
+							} else {
+								params.function_calling = null;
+							}
+							onParamChange('function_calling', params.function_calling);
+						}}
+						type="button"
+					>
+						{#if params.function_calling === 'native'}
+							<span class="ml-2 self-center">{$i18n.t('Native')}</span>
+						{:else if params.function_calling === 'legacy'}
+							<span class="ml-2 self-center">{$i18n.t('Legacy')}</span>
+						{:else}
+							<span class="ml-2 self-center">{$i18n.t('Default')}</span>
+						{/if}
+					</button>
+				</UserSettingRow>
+			</Tooltip>
+		</div>
+
+		<div class=" py-0.5 w-full justify-between">
+			<Tooltip
+				content={$i18n.t('settings.personal.general.parameters.reasoningTags.description')}
+				placement="top-start"
+				className="inline-tooltip"
+			>
+				<UserSettingRow
+					let:labelId
+					className="w-full py-0.5"
+					labelClassName="self-center font-normal underline decoration-dotted decoration-base-400/70 underline-offset-4 dark:decoration-base-500"
+				>
+					<span slot="label">
+						{$i18n.t('settings.personal.general.parameters.reasoningTags.label')}
 					</span>
 					<button
 						id={`${labelId}-control`}
 						class="p-1 px-3 text-xs flex rounded-sm transition shrink-0 outline-hidden font-normal text-base-900 dark:text-base-100"
 						type="button"
 						on:click={() => {
-							params.compact_token_threshold =
-								(params?.compact_token_threshold ?? null) === null ? 80000 : null;
-							onParamChange('compact_token_threshold', params.compact_token_threshold);
+							if ((params?.reasoning_tags ?? null) === null) {
+								params.reasoning_tags = ['', ''];
+							} else if ((params?.reasoning_tags ?? []).length === 2) {
+								params.reasoning_tags = true;
+							} else if ((params?.reasoning_tags ?? null) !== false) {
+								params.reasoning_tags = false;
+							} else {
+								params.reasoning_tags = null;
+							}
+							onParamChange('reasoning_tags', params.reasoning_tags);
 						}}
 					>
-						{#if (params?.compact_token_threshold ?? null) === null}
+						{#if (params?.reasoning_tags ?? null) === null}
 							<span class="ml-2 self-center"> {$i18n.t('Default')} </span>
+						{:else if (params?.reasoning_tags ?? null) === true}
+							<span class="ml-2 self-center"> {$i18n.t('Enabled')} </span>
+						{:else if (params?.reasoning_tags ?? null) === false}
+							<span class="ml-2 self-center"> {$i18n.t('Disabled')} </span>
 						{:else}
 							<span class="ml-2 self-center"> {$i18n.t('Custom')} </span>
 						{/if}
@@ -251,142 +360,35 @@
 				</UserSettingRow>
 			</Tooltip>
 
-			{#if (params?.compact_token_threshold ?? null) !== null}
+			{#if ![true, false, null].includes(params?.reasoning_tags ?? null) && (params?.reasoning_tags ?? []).length === 2}
 				<div class="flex mt-0.5 space-x-2">
 					<div class=" flex-1">
 						<input
 							class="text-sm w-full bg-transparent outline-hidden outline-none font-normal text-base-900 dark:text-base-100"
-							type="number"
-							aria-label={$i18n.t(
-								'settings.personal.general.parameters.contextCompactionThreshold.label'
-							)}
-							placeholder={$i18n.t('Enter token threshold')}
-							value={params.compact_token_threshold}
-							on:change={(event) => setNumber('compact_token_threshold', event)}
+							type="text"
+							aria-label={$i18n.t('Start Tag')}
+							placeholder={$i18n.t('Start Tag')}
+							bind:value={params.reasoning_tags[0]}
+							on:change={() => onParamChange('reasoning_tags', params.reasoning_tags ?? null)}
 							autocomplete="off"
-							min="1"
-							step="1"
+						/>
+					</div>
+
+					<div class=" flex-1">
+						<input
+							class="text-sm w-full bg-transparent outline-hidden outline-none font-normal text-base-900 dark:text-base-100"
+							type="text"
+							aria-label={$i18n.t('End Tag')}
+							placeholder={$i18n.t('End Tag')}
+							bind:value={params.reasoning_tags[1]}
+							on:change={() => onParamChange('reasoning_tags', params.reasoning_tags ?? null)}
+							autocomplete="off"
 						/>
 					</div>
 				</div>
 			{/if}
 		</div>
 	{/if}
-
-	<div>
-		<Tooltip
-			content={$i18n.t('settings.personal.general.parameters.functionCalling.description')}
-			placement="top-start"
-			className="inline-tooltip"
-		>
-			<UserSettingRow
-				let:labelId
-				className="w-full py-0.5"
-				labelClassName="self-center font-normal underline decoration-dotted decoration-base-400/70 underline-offset-4 dark:decoration-base-500"
-			>
-				<span slot="label">
-					{$i18n.t('settings.personal.general.parameters.functionCalling.label')}
-				</span>
-				<button
-					id={`${labelId}-control`}
-					class="p-1 px-3 text-xs flex rounded-sm transition font-normal text-base-900 dark:text-base-100"
-					on:click={() => {
-						if ((params?.function_calling ?? null) === null) {
-							params.function_calling = 'native';
-						} else if (params.function_calling === 'native') {
-							params.function_calling = 'legacy';
-						} else {
-							params.function_calling = null;
-						}
-						onParamChange('function_calling', params.function_calling);
-					}}
-					type="button"
-				>
-					{#if params.function_calling === 'native'}
-						<span class="ml-2 self-center">{$i18n.t('Native')}</span>
-					{:else if params.function_calling === 'legacy'}
-						<span class="ml-2 self-center">{$i18n.t('Legacy')}</span>
-					{:else}
-						<span class="ml-2 self-center">{$i18n.t('Default')}</span>
-					{/if}
-				</button>
-			</UserSettingRow>
-		</Tooltip>
-	</div>
-
-	<div class=" py-0.5 w-full justify-between">
-		<Tooltip
-			content={$i18n.t('settings.personal.general.parameters.reasoningTags.description')}
-			placement="top-start"
-			className="inline-tooltip"
-		>
-			<UserSettingRow
-				let:labelId
-				className="w-full py-0.5"
-				labelClassName="self-center font-normal underline decoration-dotted decoration-base-400/70 underline-offset-4 dark:decoration-base-500"
-			>
-				<span slot="label">
-					{$i18n.t('settings.personal.general.parameters.reasoningTags.label')}
-				</span>
-				<button
-					id={`${labelId}-control`}
-					class="p-1 px-3 text-xs flex rounded-sm transition shrink-0 outline-hidden font-normal text-base-900 dark:text-base-100"
-					type="button"
-					on:click={() => {
-						if ((params?.reasoning_tags ?? null) === null) {
-							params.reasoning_tags = ['', ''];
-						} else if ((params?.reasoning_tags ?? []).length === 2) {
-							params.reasoning_tags = true;
-						} else if ((params?.reasoning_tags ?? null) !== false) {
-							params.reasoning_tags = false;
-						} else {
-							params.reasoning_tags = null;
-						}
-						onParamChange('reasoning_tags', params.reasoning_tags);
-					}}
-				>
-					{#if (params?.reasoning_tags ?? null) === null}
-						<span class="ml-2 self-center"> {$i18n.t('Default')} </span>
-					{:else if (params?.reasoning_tags ?? null) === true}
-						<span class="ml-2 self-center"> {$i18n.t('Enabled')} </span>
-					{:else if (params?.reasoning_tags ?? null) === false}
-						<span class="ml-2 self-center"> {$i18n.t('Disabled')} </span>
-					{:else}
-						<span class="ml-2 self-center"> {$i18n.t('Custom')} </span>
-					{/if}
-				</button>
-			</UserSettingRow>
-		</Tooltip>
-
-		{#if ![true, false, null].includes(params?.reasoning_tags ?? null) && (params?.reasoning_tags ?? []).length === 2}
-			<div class="flex mt-0.5 space-x-2">
-				<div class=" flex-1">
-					<input
-						class="text-sm w-full bg-transparent outline-hidden outline-none font-normal text-base-900 dark:text-base-100"
-						type="text"
-						aria-label={$i18n.t('Start Tag')}
-						placeholder={$i18n.t('Start Tag')}
-						bind:value={params.reasoning_tags[0]}
-						on:change={() => onParamChange('reasoning_tags', params.reasoning_tags ?? null)}
-						autocomplete="off"
-					/>
-				</div>
-
-				<div class=" flex-1">
-					<input
-						class="text-sm w-full bg-transparent outline-hidden outline-none font-normal text-base-900 dark:text-base-100"
-						type="text"
-						aria-label={$i18n.t('End Tag')}
-						placeholder={$i18n.t('End Tag')}
-						bind:value={params.reasoning_tags[1]}
-						on:change={() => onParamChange('reasoning_tags', params.reasoning_tags ?? null)}
-						autocomplete="off"
-					/>
-				</div>
-			</div>
-		{/if}
-	</div>
-
 	<div class=" py-0.5 w-full justify-between">
 		<Tooltip
 			content={$i18n.t('settings.personal.general.parameters.seed.description')}

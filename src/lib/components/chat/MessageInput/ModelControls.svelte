@@ -227,7 +227,13 @@
 						</button>
 						{#if controlsOpen}
 							<div class="px-1.5 pb-1">
-								<Controls embed={true} bind:chatFiles bind:params {onParamChange} />
+								<Controls
+									embed={true}
+									{selectedModels}
+									bind:chatFiles
+									bind:params
+									{onParamChange}
+								/>
 							</div>
 						{/if}
 					{/if}
