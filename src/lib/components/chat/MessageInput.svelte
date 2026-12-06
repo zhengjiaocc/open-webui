@@ -131,6 +131,7 @@
 	import TaskList from './Messages/ResponseMessage/TaskList.svelte';
 	import StatusDetails from './StatusDetails.svelte';
 	import HistoryPreview from './MessageInput/HistoryPreview.svelte';
+	import ContextProgress from './MessageInput/ContextProgress.svelte';
 	import { getChatContext } from '$lib/components/chat/context';
 	import { machineIdOf } from '$lib/utils/machines';
 
@@ -2722,13 +2723,14 @@
 									></div>
 
 									{#if !selectedModelIds.some((id) => id?.startsWith('agent:'))}
-										<div class="ms-2 min-w-0 flex-1">
+										<div class="ms-2 min-w-0 flex-1 flex items-center gap-3">
 											<HistoryPreview
 												{history}
 												usage={$statusContextUsage}
 												draft={prompt}
 												compactionEnabled={contextCompactionEnabled}
 											/>
+											<ContextProgress usage={$statusContextUsage} />
 										</div>
 									{/if}
 									{#if hasChatVariables}
@@ -2750,7 +2752,7 @@
 
 								<div
 									use:fitControlLabels
-									class="flex flex-1 items-center min-w-0 overflow-x-auto scrollbar-none"
+									class="flex flex-initial items-center min-w-0 overflow-x-auto scrollbar-none"
 								>
 									{#if selectedModelIds.length === 1 && ($models ?? []).find((m) => m.id === selectedModelIds[0])?.has_user_valves && ($_user?.role === 'admin' || ($_user?.permissions?.chat?.valves ?? true))}
 										<div class="ml-1 flex gap-1.5 shrink-0">
