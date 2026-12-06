@@ -525,7 +525,7 @@
 							src={file}
 							alt="Image"
 							className="max-w-full rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2"
-							imageClassName="m-0! size-40 max-w-full rounded-xl border border-base-100 object-contain dark:border-base-800"
+							imageClassName="m-0! h-auto w-auto max-h-40 max-w-[min(10rem,70vw)] rounded-xl border border-base-100 dark:border-base-800"
 						/>
 					{/if}
 				{:else if file && typeof file === 'object'}
@@ -534,7 +534,7 @@
 							src={file.url}
 							alt={file.name || 'Image'}
 							className="max-w-full rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2"
-							imageClassName="m-0! size-40 max-w-full rounded-xl border border-base-100 object-contain dark:border-base-800"
+							imageClassName="m-0! h-auto w-auto max-h-40 max-w-[min(10rem,70vw)] rounded-xl border border-base-100 dark:border-base-800"
 						/>
 					{/if}
 				{/if}
