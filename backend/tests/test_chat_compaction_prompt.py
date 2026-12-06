@@ -1,6 +1,7 @@
 """Exercise per-chat compaction with isolated persistence and model calls."""
 
 import ast
+import json
 import logging
 import time
 import uuid
@@ -189,9 +190,16 @@ class ChatCompactionPromptTests(unittest.IsolatedAsyncioTestCase):
         )
         # Replace only the provider imports; exercise the real model selection/render/fallback flow.
         function.body = [node for node in function.body if not isinstance(node, (ast.Import, ast.ImportFrom))]
+
+        class ProviderJSONResponse:
+            def __init__(self, payload):
+                self.body = json.dumps(payload).encode('utf-8')
+
         for response, expected_method in [
-            ({'text': 'model summary'}, 'summary_prompt'),
-            ({'text': ''}, None),
+            ({'choices': [{'message': {'content': 'model summary'}}]}, 'summary_prompt'),
+            ({'choices': [{'message': {'content': ''}}]}, None),
+            ({'error': {'code': 'insufficient_balance', 'message': 'Insufficient Balance'}}, None),
+            (ProviderJSONResponse({'detail': '402: Insufficient Balance'}), None),
         ]:
             ns = {
                 'Any': object,
@@ -210,8 +218,10 @@ class ChatCompactionPromptTests(unittest.IsolatedAsyncioTestCase):
                 'prompt_template': AsyncMock(side_effect=lambda template, user: template),
                 'apply_params_to_form_data': lambda payload, model, params: payload,
                 'generate_chat_completion': AsyncMock(return_value=response),
-                '_response_text': lambda value: value['text'],
+                'JSONCodec': json,
+                'JSONResponse': ProviderJSONResponse,
             }
+            load_functions('utils/context_compaction.py', ['_response_text'], ns)
             exec(
                 compile(ast.fix_missing_locations(ast.Module(body=[function], type_ignores=[])), 'generator', 'exec'),
                 ns,
@@ -238,6 +248,9 @@ class ChatCompactionPromptTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(snapshot['model'], 'dedicated')
             if expected_method is not None:
                 self.assertEqual(snapshot['method'], expected_method)
+            # A dedicated summarizer failure must not switch to the chat model
+            # or issue another paid request with the user's history.
+            ns['generate_chat_completion'].assert_awaited_once()
 
     async def test_failed_summary_does_not_persist_a_checkpoint(self):
         self.summary.side_effect = ValueError('no usable summary')
