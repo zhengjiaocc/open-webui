@@ -515,20 +515,30 @@
 		{/if}
 	{/if}
 
-	<!-- Files display (images etc.) when done -->
-	{#if isDone}
-		{#if typeof files === 'object'}
+	<!-- Display-only thumbnails: the tool's original image remains in model context. -->
+	{#if isDone && Array.isArray(files)}
+		<div class="mt-2 flex flex-wrap items-start gap-2" data-tool-image-thumbnails>
 			{#each files ?? [] as file, idx}
 				{#if typeof file === 'string'}
 					{#if file.startsWith('data:image/')}
-						<Image id={`${componentId}-tool-call-result-${idx}`} src={file} alt="Image" />
+						<Image
+							src={file}
+							alt="Image"
+							className="max-w-full rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2"
+							imageClassName="m-0! size-40 max-w-full rounded-xl border border-base-100 object-contain dark:border-base-800"
+						/>
 					{/if}
-				{:else if typeof file === 'object'}
+				{:else if file && typeof file === 'object'}
 					{#if (file.type === 'image' || (file?.content_type ?? '').startsWith('image/')) && file.url}
-						<Image id={`${componentId}-tool-call-result-${idx}`} src={file.url} alt="Image" />
+						<Image
+							src={file.url}
+							alt={file.name || 'Image'}
+							className="max-w-full rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2"
+							imageClassName="m-0! size-40 max-w-full rounded-xl border border-base-100 object-contain dark:border-base-800"
+						/>
 					{/if}
 				{/if}
 			{/each}
-		{/if}
+		</div>
 	{/if}
 </div>
