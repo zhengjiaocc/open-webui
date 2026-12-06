@@ -299,6 +299,68 @@ describe('compaction visibility and active context', () => {
 	});
 });
 
+describe('usage after a checkpoint saved on retained history', () => {
+	it('ignores pre-save provider usage and accepts a later request report', () => {
+		const checkpoint = {
+			id: 'u',
+			role: 'user',
+			content: 'recent',
+			contextSummary: 'summary',
+			meta: {
+				contextCompactions: [
+					{
+						summary: 'summary',
+						compaction: {
+							id: 'cc',
+							prompt_template: 'fixture',
+							prompt_source: 'chat',
+							model: 'summary-model',
+							started_at: 190,
+							completed_at: 200
+						}
+					}
+				]
+			}
+		};
+		const snapshot = {
+			history_turns: 1,
+			history_messages: 2,
+			current_messages: 1,
+			api_messages: 4,
+			api_format: 'chat',
+			roles: {},
+			has_summary: false,
+			compacted: false,
+			request_index: 1,
+			prepared_at: 100
+		};
+		const reply = {
+			role: 'assistant',
+			content: 'reply',
+			usage: { total_tokens: 358000 },
+			meta: { request_context: snapshot }
+		};
+		expect(estimateContextTokens([checkpoint, reply], '', usage)).toBe(
+			estimateTokens('summary') + estimateMessagesTokens([checkpoint, reply])
+		);
+		expect(
+			estimateContextTokens(
+				[
+					checkpoint,
+					reply,
+					{
+						...reply,
+						usage: { total_tokens: 1200 },
+						meta: { request_context: { ...snapshot, prepared_at: 201 } }
+					}
+				],
+				'',
+				usage
+			)
+		).toBe(1200);
+	});
+});
+
 describe('turn forecast for automatic compaction', () => {
 	const turn = (size = 400) => [
 		{ role: 'user', content: 'u'.repeat(size) },

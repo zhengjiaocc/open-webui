@@ -63,6 +63,24 @@ class CompactionVisibilityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(estimate([checkpoint], 'system', 'sum'), len('systemsumrecent'))
         self.assertEqual(estimate([checkpoint, {'content': 'next', 'usage': {'tokens': 1200}}], '', 'sum'), 1200)
 
+    def test_retained_replies_before_checkpoint_was_saved_do_not_trigger_compaction(self):
+        checkpoint = {
+            'role': 'user',
+            'content': 'recent',
+            'contextSummary': 'sum',
+            'meta': {'contextCompactions': [{'summary': 'sum', 'compaction': {'completed_at': 200}}]},
+        }
+        old_reply = {
+            'role': 'assistant',
+            'content': 'reply',
+            'usage': {'tokens': 358000},
+            'meta': {'request_context': {'prepared_at': 100}},
+        }
+        estimate = self.ns['_estimate_request_tokens']
+        self.assertEqual(estimate([checkpoint, old_reply], '', 'sum'), len('sumrecentreply'))
+        new_reply = {**old_reply, 'usage': {'tokens': 1200}, 'meta': {'request_context': {'prepared_at': 201}}}
+        self.assertEqual(estimate([checkpoint, old_reply, new_reply], '', 'sum'), 1200)
+
     async def test_automatic_progress_stays_as_a_completed_summary_and_failure_stays_visible(self):
         source = Path(__file__).resolve().parents[1] / 'open_webui/utils/middleware.py'
         tree = ast.parse(source.read_text(encoding='utf-8'))

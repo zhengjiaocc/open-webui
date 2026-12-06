@@ -29,7 +29,13 @@ export function compactionFailureMessage(
 				? t('Compaction model authentication failed.')
 				: failure.reason === 'rate_limit'
 					? t('The compaction provider rate limit was reached.')
-					: t('The compaction model returned an error or no usable summary.');
+					: failure.reason === 'refused'
+						? t('The compaction model refused to produce a summary. Waiting for your action.')
+						: failure.reason === 'incomplete_summary'
+							? t(
+									'The compaction model returned no complete final summary. Waiting for your action.'
+								)
+							: t('The compaction model returned an error or no usable summary.');
 	return [
 		t(
 			'Context compaction failed. Generation has stopped; original context and tool results are retained.'

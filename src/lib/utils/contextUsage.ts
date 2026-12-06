@@ -252,11 +252,17 @@ export const estimateContextTokens = (
 	usageTokenCount: (usage?: Record<string, unknown>) => number
 ) => {
 	const active = getActiveContext(messages);
+	const completedAt = Math.max(
+		0,
+		...getCompactionHistory(messages).map((record) => record.compaction?.completed_at ?? 0)
+	);
 	for (let index = active.messages.length - 1; index >= 0; index--) {
 		const message = active.messages[index];
 		// A summary saved on this reply was created AFTER its provider usage report.
 		// Its old usage must not make a successful manual compaction look uncompressed.
 		if (summaryOf(message)) break;
+		const preparedAt = message.meta?.request_context?.prepared_at;
+		if (completedAt && (!preparedAt || preparedAt <= completedAt)) continue;
 		const tokens = usageTokenCount(message.usage ?? message.info?.usage);
 		if (tokens)
 			return (
