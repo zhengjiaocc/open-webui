@@ -802,13 +802,18 @@
 
 						{#if message?.files && message.files?.filter( (f) => ['image', 'video', 'file'].includes(f.type) ).length > 0}
 							<div
-								class="my-1 w-full flex overflow-x-auto gap-2 flex-wrap"
+								class="my-1 w-full flex items-start overflow-x-auto gap-2 flex-wrap"
 								dir={$settings?.chatDirection ?? 'auto'}
 							>
 								{#each message.files.filter( (f) => ['image', 'video', 'file'].includes(f.type) ) as file}
-									<div>
+									<div class="max-w-full">
 										{#if file.type === 'image' || (file?.content_type ?? '').startsWith('image/')}
-											<Image src={file.url} alt={file.name || $i18n.t('Generated Image')} />
+											<Image
+												src={file.url}
+												alt={file.name || $i18n.t('Generated Image')}
+												className="max-w-full rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2"
+												imageClassName="m-0! h-auto w-auto max-h-40 max-w-[min(10rem,70vw)] rounded-xl border border-base-100 dark:border-base-800"
+											/>
 										{:else if file.type === 'video' || (file?.content_type ?? '').startsWith('video/')}
 											<!-- svelte-ignore a11y-media-has-caption -->
 											<video
