@@ -47,6 +47,7 @@ jobs:
           python3 backend/tests/test_compaction_visibility.py
           python3 backend/tests/test_request_history.py
           python3 scripts/test_deploy_open_webui.py
+          python3 scripts/test_publish_docker_image.py
 
       - name: Build standard CPU image
         uses: docker/build-push-action@v6.19.2
@@ -68,17 +69,11 @@ jobs:
 
       - name: Publish tested image to Alibaba Cloud
         if: github.event_name != 'pull_request' && github.repository == 'zhengjiaocc/open-webui'
+        timeout-minutes: 32
         env:
           REGISTRY_USER: ${{ secrets.ALIYUN_REGISTRY_USER }}
           REGISTRY_PASSWORD: ${{ secrets.ALIYUN_REGISTRY_PASSWORD }}
-        run: |
-          set -euo pipefail
-          trap 'docker logout "$REGISTRY" >/dev/null 2>&1 || true' EXIT
-          printf '%s' "$REGISTRY_PASSWORD" | docker login "$REGISTRY" --username "$REGISTRY_USER" --password-stdin
-          docker tag open-webui-local:ci "$REGISTRY/$IMAGE_NAME:$GITHUB_SHA"
-          docker tag open-webui-local:ci "$REGISTRY/$IMAGE_NAME:latest"
-          docker push "$REGISTRY/$IMAGE_NAME:$GITHUB_SHA"
-          docker push "$REGISTRY/$IMAGE_NAME:latest"
+        run: python3 scripts/publish-docker-image.py
 
       - name: Export image
         if: github.event_name == 'workflow_dispatch' && inputs.export_image
