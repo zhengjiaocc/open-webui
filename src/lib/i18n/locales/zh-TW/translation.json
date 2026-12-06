@@ -1,4 +1,9 @@
 {
+	"Compaction failed. The previous context is still in use.": "壓縮失敗，本次繼續使用壓縮前的上下文。",
+	"Earlier messages are summarized; recent context is retained. Original chat records remain available.": "較早訊息已歸納為摘要，近期上下文仍保留，原始聊天記錄不會刪除。",
+	"Estimated active context; excludes older messages replaced by the summary.": "目前有效上下文的估算值，不包含已被摘要取代的較早訊息。",
+	"View compaction summary": "檢視壓縮摘要",
+	"Context not compacted": "尚未壓縮",
 	"- usage not recorded": "",
 	"- usage not recorded · * partial usage": "",
 	"-1 for no limit, or a positive integer for a specific limit": "-1 表示無限制，正整數表示特定限制",
@@ -699,7 +704,7 @@
 	"Compact: shorten older messages so this chat can keep going.": "精簡：縮短較早的訊息，以便此對話能繼續進行。",
 	"Compacting context": "正在精簡上下文",
 	"Compacting context...": "正在精簡上下文...",
-	"Compaction summary": "",
+	"Compaction summary": "壓縮摘要",
 	"Compare": "比較",
 	"Compare files": "比較檔案",
 	"Compare revision": "比較修訂版本",

@@ -24,3 +24,24 @@ only for their session. Shared-chat persistence follows existing parameter
 editing permissions.
 
 Validation: `python backend/tests/test_chat_compaction_prompt.py`.
+
+## Compaction visibility
+
+When compaction is enabled, chats with messages show a persistent row above the
+composer: not compacted, compacting, completed, or failed. A completed checkpoint
+provides a summary dialog; the row follows the selected branch and survives a
+reload by reading saved message checkpoints and tool-loop output. Manual
+compaction shows progress in the same row. A stopped progress item is not shown
+as running after the reply finishes. Automatic success markers stay in the reply
+instead of disappearing as soon as summarization finishes.
+
+The displayed token count is an estimate of active context. It follows whole-chat
+and tool-loop checkpoints, excludes display-only compaction markers, and ignores
+provider usage recorded before a manual checkpoint until a newer reply reports
+usage. It is not an exact provider tokenizer count. Original messages remain
+available in the transcript; compaction changes what is sent to the model.
+
+Additional checks:
+`python backend/tests/test_compaction_visibility.py`,
+`python backend/tests/test_deepseek_compaction.py`, and
+`npx vitest run src/lib/utils/contextUsage.test.ts`.

@@ -1,10 +1,150 @@
-type ContextMessage = {
+export type ContextMessage = {
+	id?: string;
+	role?: string;
+	done?: boolean;
+	contextSummary?: string;
+	context_summary?: string;
 	content?: unknown;
 	output?: unknown[];
 	tool_calls?: unknown;
 	files?: unknown[];
 	usage?: Record<string, unknown>;
 	info?: { usage?: Record<string, unknown> };
+};
+
+type CompactionItem = {
+	type?: string;
+	status?: string;
+	summary?: string;
+	call_id?: string;
+	checkpoint_message_id?: string;
+	[key: string]: unknown;
+};
+
+const summaryOf = (message: ContextMessage) => {
+	const value = message.contextSummary || message.context_summary;
+	return typeof value === 'string' && value.trim() ? value : '';
+};
+
+// Match the server's checkpoint boundary, including compaction within a tool loop.
+// Always return copies when trimming output; the visible transcript stays intact.
+export const getActiveContext = (
+	messages: ContextMessage[]
+): {
+	messages: ContextMessage[];
+	summary: string;
+	checkpointId?: string;
+} => {
+	for (let index = messages.length - 1; index >= 0; index--) {
+		const message = messages[index];
+		const summary = summaryOf(message);
+		if (summary) {
+			const trimmed = message.output?.length
+				? {
+						...message,
+						output: getActiveContext([{ ...message, contextSummary: '', context_summary: '' }])
+							.messages[0].output
+					}
+				: message;
+			return {
+				messages: [trimmed, ...messages.slice(index + 1)],
+				summary,
+				checkpointId: message.id
+			};
+		}
+		const marker = [...((message.output ?? []) as CompactionItem[])]
+			.reverse()
+			.find(
+				(item) => item?.type === 'open_webui:context_compaction' && item.call_id && item.summary
+			);
+		if (!marker) continue;
+		for (let cut = index; cut >= 0; cut--) {
+			const output = (messages[cut].output ?? []) as CompactionItem[];
+			let start = output.findIndex(
+				(item) => item.type === 'function_call' && item.call_id === marker.call_id
+			);
+			if (start < 0) {
+				if (cut < index && summaryOf(messages[cut])) break;
+				continue;
+			}
+			while (start > 0 && output[start - 1].type !== 'function_call_output') start--;
+			return {
+				messages: [
+					...messages.slice(Math.max(0, cut - 1), cut),
+					{
+						...messages[cut],
+						output: output
+							.slice(start)
+							.filter((item) => item.type !== 'open_webui:context_compaction')
+					},
+					...messages.slice(cut + 1)
+				],
+				summary: marker.summary!,
+				checkpointId: message.id
+			};
+		}
+	}
+	return { messages, summary: '' };
+};
+
+export const getCompactionState = (messages: ContextMessage[]) => {
+	const active = getActiveContext(messages);
+	let latest: CompactionItem | undefined;
+	let pending = false;
+	for (let index = messages.length - 1; index >= 0; index--) {
+		const message = messages[index];
+		latest = [...((message.output ?? []) as CompactionItem[])]
+			.reverse()
+			.find((item) => item?.type === 'open_webui:context_compaction');
+		if (latest) {
+			pending = latest.status === 'in_progress' && message.done !== true;
+			break;
+		}
+		// A newer whole-message checkpoint supersedes an older failure or tool-loop marker.
+		if (summaryOf(message)) break;
+	}
+	const summary =
+		typeof latest?.summary === 'string' && latest.status === 'completed'
+			? latest.summary
+			: active.summary;
+	return {
+		status: pending
+			? 'in_progress'
+			: latest?.status === 'failed'
+				? 'failed'
+				: summary
+					? 'completed'
+					: 'idle',
+		summary,
+		checkpointId: active.checkpointId,
+		retainedMessages: active.messages.length
+	};
+};
+
+export const estimateContextTokens = (
+	messages: ContextMessage[],
+	system: string,
+	usageTokenCount: (usage?: Record<string, unknown>) => number
+) => {
+	const active = getActiveContext(messages);
+	for (let index = active.messages.length - 1; index >= 0; index--) {
+		const message = active.messages[index];
+		// A summary saved on this reply was created AFTER its provider usage report.
+		// Its old usage must not make a successful manual compaction look uncompressed.
+		if (summaryOf(message)) break;
+		const tokens = usageTokenCount(message.usage ?? message.info?.usage);
+		if (tokens)
+			return (
+				tokens +
+				estimateUsageGrowth(message) +
+				estimateMessagesTokens(active.messages.slice(index + 1))
+			);
+	}
+	return (
+		estimateTokens(system) +
+		estimateTokens(active.summary) +
+		estimateMessagesTokens(active.messages)
+	);
 };
 
 export const estimateTokens = (value: unknown): number => {
@@ -23,8 +163,11 @@ export const estimateMessagesTokens = (messages: ContextMessage[]): number =>
 	messages.reduce((total, message) => {
 		// Structured output already includes the assistant text and tool calls.
 		let next = total + 4;
+		const output = (message.output ?? []).filter(
+			(item) => (item as CompactionItem)?.type !== 'open_webui:context_compaction'
+		);
 		next += message.output?.length
-			? estimateTokens(message.output)
+			? estimateTokens(output.length ? output : null)
 			: estimateTokens(message.content) + estimateTokens(message.tool_calls);
 		if (message.files?.length) {
 			next += estimateTokens(

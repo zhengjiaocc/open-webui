@@ -2229,7 +2229,7 @@ async def process_chat_payload(request, form_data, user, metadata, model):
         await event_emitter({'type': 'chat:completion', 'data': {'output': initial_output}})
 
     async def compact_history(messages: list[dict], summary_form_data: dict | None):
-        """Compact the history, shown in this response's output while it runs; only a failure stays."""
+        """Keep compaction progress and its completed summary visible in the response output."""
         split = await split_messages(messages, metadata, chat_system_prompt)
         item = None
         # A continued reply keeps its own output, so only a new one shows the compaction.
@@ -2247,7 +2247,7 @@ async def process_chat_payload(request, form_data, user, metadata, model):
                 await emit_initial_output()
             raise
         if item:
-            initial_output.remove(item)
+            item.update(status='completed', summary=result[1])
             await emit_initial_output()
         return result
 

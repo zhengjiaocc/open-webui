@@ -306,7 +306,11 @@ async def get_chat_context_usage(chat: Any, model_id: str | None = None) -> dict
         params['model'] = model_id
     threshold = _resolve_token_threshold(config['token_threshold'], config['token_cap'], {'params': params})
     messages, summary = _apply_latest_summary_checkpoint(messages)
-    return _build_context_usage(_estimate_request_tokens(messages, '', summary), threshold)
+    return {
+        **_build_context_usage(_estimate_request_tokens(messages, '', summary), threshold),
+        'compaction_summary': summary,
+        'current_message_id': current_id,
+    }
 
 
 def _build_context_usage(tokens: int, threshold: int) -> dict:
@@ -340,7 +344,7 @@ def _apply_latest_summary_checkpoint(messages: list[dict]) -> tuple[list[dict], 
             (
                 item
                 for item in reversed(message.get('output') or [])
-                if item.get('type') == 'open_webui:context_compaction' and item.get('summary')
+                if item.get('type') == 'open_webui:context_compaction' and item.get('call_id') and item.get('summary')
             ),
             None,
         )
@@ -382,6 +386,10 @@ def _apply_latest_summary_checkpoint(messages: list[dict]) -> tuple[list[dict], 
 def _estimate_request_tokens(messages: list[dict], system_prompt: str, summary: str | None) -> int:
     """Tokens a request with these messages takes, counted from the latest reply that reports its usage."""
     for idx in range(len(messages) - 1, -1, -1):
+        # A whole-message checkpoint was saved after this reply's usage report.
+        # That usage describes the context before compaction, so estimate the summary instead.
+        if _get_context_summary_from_message(messages[idx]):
+            break
         if tokens := _reported_tokens(messages[idx]):
             return tokens + _estimate_messages_tokens(messages[idx + 1 :])
     return _estimate_tokens(system_prompt) + _estimate_tokens(summary or '') + _estimate_messages_tokens(messages)
@@ -596,7 +604,11 @@ def _estimate_messages_tokens(messages: list[dict]) -> int:
         else:
             total += _estimate_tokens(content)
 
-        total += _estimate_tokens(message.get('output'))
+        # Compaction markers are UI/checkpoint metadata, never model context.
+        output = message.get('output')
+        if isinstance(output, list):
+            output = [item for item in output if item.get('type') != 'open_webui:context_compaction']
+        total += _estimate_tokens(output or None)
         total += _estimate_tokens(message.get('tool_calls'))
         files = message.get('files')
         if files:

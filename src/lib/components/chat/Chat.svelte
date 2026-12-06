@@ -3,12 +3,7 @@
 	import { resolveToolApprovalMode } from '$lib/utils/toolPermissions';
 	import type { AppLayoutContext, MachineContext } from '$lib/types';
 	import { setChatContext } from './context';
-	import {
-		estimateTokens,
-		estimateMessagesTokens,
-		estimateUsageGrowth,
-		captureUsageCheckpoint
-	} from '$lib/utils/contextUsage';
+	import { estimateContextTokens, captureUsageCheckpoint } from '$lib/utils/contextUsage';
 	import { v4 as uuidv4 } from 'uuid';
 	import { toast } from 'svelte-sonner';
 
@@ -438,52 +433,45 @@
 	const getContextUsage = (
 		chatHistory: typeof history,
 		system: string,
-		threshold: number | null
+		threshold: number | null,
+		serverUsage: {
+			current_message_id?: string;
+			compaction_summary?: string;
+			estimated_tokens?: number;
+		} | null = null
 	) => {
 		if (!chatHistory?.currentId) {
 			return null;
 		}
 
 		const messages = createMessagesList(chatHistory, chatHistory.currentId);
-		const systemTokens = estimateTokens(system);
-		let estimatedTokens = systemTokens;
-		let hasUsageCheckpoint = false;
-		let summary = '';
-		let startIdx = 0;
-
-		for (let idx = 0; idx < messages.length; idx += 1) {
-			const value = messages[idx]?.contextSummary ?? messages[idx]?.context_summary;
-			if (typeof value === 'string' && value.trim()) {
-				summary = value;
-				startIdx = idx;
-			}
-		}
-
-		const activeMessages = messages.slice(startIdx);
-
-		for (let idx = activeMessages.length - 1; idx >= 0; idx -= 1) {
-			const usage = activeMessages[idx]?.usage ?? activeMessages[idx]?.info?.usage;
-			const usageTokens = getUsageTokenCount(usage);
-			if (usageTokens) {
-				hasUsageCheckpoint = true;
-				estimatedTokens =
-					usageTokens +
-					estimateUsageGrowth(activeMessages[idx]) +
-					estimateMessagesTokens(activeMessages.slice(idx + 1));
-				break;
-			}
-		}
-
-		if (!hasUsageCheckpoint) {
-			estimatedTokens += estimateTokens(summary) + estimateMessagesTokens(activeMessages);
-		}
+		const estimatedTokens =
+			serverUsage?.current_message_id === chatHistory.currentId &&
+			serverUsage.compaction_summary &&
+			!messages.some(
+				(message) =>
+					message.contextSummary ||
+					message.context_summary ||
+					message.output?.some(
+						(item) => item.type === 'open_webui:context_compaction' && item.summary
+					)
+			)
+				? (serverUsage.estimated_tokens ??
+					estimateContextTokens(messages, system, getUsageTokenCount))
+				: estimateContextTokens(messages, system, getUsageTokenCount);
 
 		return {
 			tokens: estimatedTokens,
 			estimated_tokens: estimatedTokens,
 			threshold,
 			percent: threshold > 0 ? Math.max(0, Math.round((estimatedTokens / threshold) * 100)) : null,
-			source: 'estimated'
+			source: 'estimated',
+			...(serverUsage?.current_message_id === chatHistory.currentId
+				? {
+						compaction_summary: serverUsage.compaction_summary,
+						current_message_id: serverUsage.current_message_id
+					}
+				: {})
 		};
 	};
 
@@ -497,7 +485,7 @@
 			null)
 		: null;
 	$: contextUsage =
-		getContextUsage(history, $settings?.system ?? '', contextThreshold) ??
+		getContextUsage(history, $settings?.system ?? '', contextThreshold, serverContextUsage) ??
 		(contextCompactionEnabled ? serverContextUsage : null);
 	$: embeddedHeaderTitle = embeddedTitle || $chatTitle || $i18n.t('Chat');
 
@@ -1984,6 +1972,7 @@
 				} else if (type === 'context_compaction') {
 					if (data?.checkpoint_message_id && history.messages[data.checkpoint_message_id]) {
 						history.messages[data.checkpoint_message_id].contextSummary = data.context_summary;
+						history = { ...history };
 					}
 					autoScrollToBottom();
 				} else if (type === 'chat:active') {
@@ -4421,6 +4410,8 @@
 	};
 
 	let compacting = false;
+	let compactingChatId = '';
+	let manualCompactionFailed = false;
 	const handleManualCompact = async () => {
 		if (!contextCompactionEnabled) {
 			toast.message($i18n.t('Context compaction is disabled'));
@@ -4444,8 +4435,10 @@
 
 		if (compacting) return;
 		compacting = true;
+		manualCompactionFailed = false;
 		const model = atSelectedModel?.id ?? selectedModels.find((modelId) => modelId);
 		const compactChatId = $chatId;
+		compactingChatId = compactChatId;
 		const toastId = toast.loading($i18n.t('Compacting context...'));
 
 		try {
@@ -4468,6 +4461,7 @@
 			serverContextUsage = result?.context_usage ?? serverContextUsage;
 			await loadChat();
 		} catch (error) {
+			manualCompactionFailed = true;
 			toast.error(String(error?.detail ?? error?.message ?? $i18n.t('Context compaction failed')), {
 				id: toastId
 			});
@@ -6619,6 +6613,8 @@
 										chatId={$chatId}
 										{contextUsage}
 										{contextCompactionEnabled}
+										manualCompacting={compacting && compactingChatId === $chatId}
+										manualCompactionFailed={manualCompactionFailed && compactingChatId === $chatId}
 										{embedded}
 										autofocus={!embeddedCollapsed}
 										{onRecordedAudio}
@@ -6757,6 +6753,8 @@
 										chatId={$chatId}
 										{contextUsage}
 										{contextCompactionEnabled}
+										manualCompacting={compacting && compactingChatId === $chatId}
+										manualCompactionFailed={manualCompactionFailed && compactingChatId === $chatId}
 										{embedded}
 										autofocus={!embeddedCollapsed}
 										{onRecordedAudio}

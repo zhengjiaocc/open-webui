@@ -1,11 +1,7 @@
 <script lang="ts">
 	import { resolveMachineTarget } from '$lib/apis/machines';
 	import type { MachineContext } from '$lib/types';
-	import {
-		estimateTokens,
-		estimateMessagesTokens,
-		estimateUsageGrowth
-	} from '$lib/utils/contextUsage';
+	import { estimateContextTokens } from '$lib/utils/contextUsage';
 	import { resolveLocalizedFunction } from '$lib/utils/localizedContent';
 	import { functions as localizedFunctions } from '$lib/stores';
 	import DOMPurify from 'dompurify';
@@ -134,6 +130,7 @@
 	import QueuedMessageItem from './MessageInput/QueuedMessageItem.svelte';
 	import TaskList from './Messages/ResponseMessage/TaskList.svelte';
 	import StatusDetails from './StatusDetails.svelte';
+	import ContextCompactionStatus from './ContextCompactionStatus.svelte';
 	import { getChatContext } from '$lib/components/chat/context';
 	import { machineIdOf } from '$lib/utils/machines';
 
@@ -177,6 +174,8 @@
 	export let disabled = false;
 	export let contextUsage = null;
 	export let contextCompactionEnabled = false;
+	export let manualCompacting = false;
+	export let manualCompactionFailed = false;
 	export let embedded = false;
 	export let autofocus = true;
 	// Recorded audio goes to the host when given (note chats), otherwise it is attached to the message.
@@ -586,36 +585,7 @@
 			return null;
 		}
 
-		let summary = '';
-		let startIdx = 0;
-		for (let idx = 0; idx < messages.length; idx += 1) {
-			const value = messages[idx]?.contextSummary ?? messages[idx]?.context_summary;
-			if (typeof value === 'string' && value.trim()) {
-				summary = value;
-				startIdx = idx;
-			}
-		}
-
-		const activeMessages = messages.slice(startIdx);
-		let estimatedTokens = estimateTokens(system);
-		let hasUsageCheckpoint = false;
-
-		for (let idx = activeMessages.length - 1; idx >= 0; idx -= 1) {
-			const usage = activeMessages[idx]?.usage ?? activeMessages[idx]?.info?.usage;
-			const usageTokens = getUsageTokenCount(usage);
-			if (usageTokens) {
-				hasUsageCheckpoint = true;
-				estimatedTokens =
-					usageTokens +
-					estimateUsageGrowth(activeMessages[idx]) +
-					estimateMessagesTokens(activeMessages.slice(idx + 1));
-				break;
-			}
-		}
-
-		if (!hasUsageCheckpoint) {
-			estimatedTokens += estimateTokens(summary) + estimateMessagesTokens(activeMessages);
-		}
+		const estimatedTokens = estimateContextTokens(messages, system, getUsageTokenCount);
 
 		return {
 			tokens: estimatedTokens,
@@ -2178,6 +2148,15 @@
 									/>
 								{/key}
 							</div>
+						{/if}
+
+						{#if contextCompactionEnabled && history?.currentId}
+							<ContextCompactionStatus
+								{history}
+								contextUsage={$statusContextUsage}
+								{manualCompacting}
+								{manualCompactionFailed}
+							/>
 						{/if}
 
 						<!-- Task list display -->
