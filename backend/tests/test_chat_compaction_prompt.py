@@ -1,11 +1,13 @@
 """Exercise per-chat compaction with isolated persistence and model calls."""
 
 import ast
+import collections.abc
+import copy
 import json
 import logging
 import time
-import uuid
 import unittest
+import uuid
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -113,6 +115,36 @@ class ChatCompactionPromptTests(unittest.IsolatedAsyncioTestCase):
                 self.ns['_resolve_prompt_template']('GLOBAL', {'compact_prompt_template': template}), template
             )
 
+    def test_request_preserves_saved_compaction_settings_and_explicit_resets(self):
+        source = ast.parse((ROOT / 'main.py').read_text(encoding='utf-8'))
+        function = next(
+            node for node in source.body if isinstance(node, ast.AsyncFunctionDef) and node.name == 'chat_completion'
+        )
+        assignments = [
+            node
+            for node in ast.walk(function)
+            if isinstance(node, ast.Assign)
+            and any(
+                isinstance(target, ast.Name) and target.id in ('saved_compaction_params', 'chat_compaction_params')
+                for target in node.targets
+            )
+        ]
+        code = compile(ast.fix_missing_locations(ast.Module(body=assignments, type_ignores=[])), 'main.py', 'exec')
+        saved = {
+            'compact_model': 'summary-model',
+            'compact_model_params': {'temperature': 0},
+            'compact_thinking': 'disabled',
+        }
+        cleared = {'compact_model': '', 'compact_model_params': {}, 'compact_thinking': ''}
+        for request, chat, expected in [
+            ({}, SimpleNamespace(chat={'params': saved}), saved),
+            (cleared, SimpleNamespace(chat={'params': saved}), cleared),
+            ({}, None, dict.fromkeys(saved)),
+        ]:
+            ns = {'request_params': request, 'existing_chat': chat}
+            exec(code, ns)
+            self.assertEqual(ns['chat_compaction_params'], expected)
+
     async def test_automatic_and_tool_loop_use_current_chat_without_leaking_to_next(self):
         split = SimpleNamespace(
             compacted=[{'role': 'user', 'content': 'old'}],
@@ -121,7 +153,17 @@ class ChatCompactionPromptTests(unittest.IsolatedAsyncioTestCase):
             summary='previous',
         )
         for metadata, expected in [
-            ({'params': {'compact_prompt_template': 'keep exact code'}}, 'keep exact code'),
+            (
+                {
+                    'params': {
+                        'compact_prompt_template': 'keep exact code',
+                        'compact_model': 'summary-one',
+                        'compact_thinking': 'disabled',
+                        'compact_model_params': {'max_tokens': 8192},
+                    }
+                },
+                'keep exact code',
+            ),
             (
                 {'context_summary': 'tool loop', 'params': {'compact_prompt_template': 'keep tool results'}},
                 'keep tool results',
@@ -131,6 +173,7 @@ class ChatCompactionPromptTests(unittest.IsolatedAsyncioTestCase):
             result = await self.ns['compact_messages'](None, None, None, split, metadata, 'model', {})
             self.assertEqual(result[1], 'new summary')
             self.assertTrue(self.summary.await_args.args[8].startswith(expected))
+            self.assertEqual(self.summary.await_args.kwargs['compaction_params'], metadata['params'])
 
     async def test_manual_compaction_reads_saved_chat_override(self):
         messages = {
@@ -141,13 +184,19 @@ class ChatCompactionPromptTests(unittest.IsolatedAsyncioTestCase):
             id='chat-1',
             current_message_id='a',
             chat={
-                'params': {'compact_prompt_template': 'keep timeline'},
+                'params': {
+                    'compact_prompt_template': 'keep timeline',
+                    'compact_model': 'summary-two',
+                    'compact_thinking': 'disabled',
+                    'compact_model_params': {'temperature': 0},
+                },
                 'history': {'messages': messages},
             },
         )
         result = await self.ns['compact_chat_branch'](None, None, chat, 'model', {})
         self.assertTrue(result['compacted'])
         self.assertTrue(self.summary.await_args.args[8].startswith('keep timeline'))
+        self.assertEqual(self.summary.await_args.kwargs['compaction_params'], chat.chat['params'])
         saved = self.chats.upsert_message_to_chat_by_id_and_message_id.await_args
         self.assertEqual(saved.args[:2], ('chat-1', 'a'))
         self.assertEqual(saved.args[2]['contextSummary'], 'new summary')
@@ -213,6 +262,7 @@ class ChatCompactionPromptTests(unittest.IsolatedAsyncioTestCase):
         ]:
             ns = {
                 'Any': object,
+                'copy': copy,
                 'add_tether_model': AsyncMock(side_effect=lambda request, user, model, models: models),
                 'Config': SimpleNamespace(
                     get_many=AsyncMock(return_value={'chat.context_compaction.model': 'dedicated'})
@@ -263,6 +313,112 @@ class ChatCompactionPromptTests(unittest.IsolatedAsyncioTestCase):
             # or issue another paid request with the user's history.
             ns['generate_chat_completion'].assert_awaited_once()
 
+    async def test_compaction_model_parameters_thinking_and_cached_history(self):
+        source = ast.parse((ROOT / 'utils/context_compaction.py').read_text(encoding='utf-8'))
+        function = next(
+            node for node in source.body if isinstance(node, ast.AsyncFunctionDef) and node.name == '_generate_summary'
+        )
+        function.body = [node for node in function.body if not isinstance(node, (ast.Import, ast.ImportFrom))]
+        for provider, cached, thinking in [
+            ('openai', False, 'disabled'),
+            ('openai', True, 'enabled'),
+            ('ollama', False, 'disabled'),
+            ('openai', False, ''),
+        ]:
+            shared = {'temperature': 0.8, 'max_tokens': 100, 'custom_params': {'seed': '42'}}
+            ns = {
+                'copy': copy,
+                'collections': collections,
+                'add_tether_model': AsyncMock(side_effect=lambda request, user, model, models: models),
+                'Config': SimpleNamespace(
+                    get_many=AsyncMock(
+                        return_value={'chat.context_compaction.model': 'global', 'task.model.params': shared}
+                    )
+                ),
+                'DEFAULT_CONTEXT_COMPACTION_PROMPT': 'DEFAULT',
+                '_message_prefix': lambda message: message['content'],
+                'convert_output_to_messages': lambda output: [],
+                'get_content_from_message': lambda message: message.get('content'),
+                'get_last_user_message': lambda messages: 'synthetic',
+                'replace_prompt_variable': lambda template, value: template,
+                'replace_messages_variable': lambda template, messages, *args: template,
+                'prompt_variables_template': lambda template, variables: template,
+                'prompt_template': AsyncMock(side_effect=lambda template, user: template),
+                'generate_chat_completion': AsyncMock(return_value='synthetic summary'),
+                '_response_text': lambda response: response,
+                'JSONCodec': json,
+            }
+            load_functions('utils/misc.py', ['deep_update'], ns)
+            load_functions('utils/payload.py', ['apply_params_to_form_data'], ns)
+            exec(
+                compile(ast.fix_missing_locations(ast.Module(body=[function], type_ignores=[])), 'generator', 'exec'),
+                ns,
+            )
+            chat_params = {
+                'compact_model': 'original' if cached else 'chosen',
+                'compact_thinking': thinking,
+                'temperature': 1.9,
+                'compact_model_params': {
+                    'temperature': 0,
+                    'max_tokens': 8192,
+                    'custom_params': {'top_p': '0.7', 'thinking': '{"type":"enabled"}', 'reasoning_effort': 'high'},
+                },
+            }
+            original = copy.deepcopy(chat_params)
+            snapshot = {}
+            form_data = {
+                'messages': [{'role': 'user', 'content': 'old'}, {'role': 'user', 'content': 'new'}],
+                'temperature': 1.9,
+            }
+            await ns['_generate_summary'](
+                SimpleNamespace(state=SimpleNamespace()),
+                form_data if cached else None,
+                None,
+                'original',
+                {key: {'owned_by': provider} for key in ['original', 'global', 'chosen']},
+                [{'role': 'user', 'content': 'old'}],
+                [{'role': 'user', 'content': 'new'}],
+                None,
+                'TEMPLATE',
+                snapshot=snapshot,
+                compaction_params=chat_params,
+            )
+            payload = ns['generate_chat_completion'].await_args.kwargs['form_data']
+            self.assertEqual(payload['model'], chat_params['compact_model'])
+            self.assertEqual(snapshot['model'], chat_params['compact_model'])
+            self.assertEqual(snapshot['method'], 'cached_history' if cached else 'summary_prompt')
+            options = payload['options'] if provider == 'ollama' else payload
+            self.assertEqual(options['temperature'], 0)
+            self.assertEqual(options['max_tokens'], 8192)
+            self.assertEqual(options['top_p'], 0.7)
+            self.assertEqual(options['seed'], 42)
+            if provider == 'ollama':
+                self.assertFalse(options['think'])
+            elif thinking:
+                self.assertEqual(payload['thinking'], {'type': thinking})
+                self.assertEqual(payload['enable_thinking'], thinking == 'enabled')
+                self.assertEqual(payload['reasoning_effort'], 'high' if thinking == 'enabled' else 'none')
+            else:
+                self.assertEqual(payload['thinking'], {'type': 'enabled'})
+            self.assertFalse(payload['stream'])
+            self.assertEqual(chat_params, original)
+            self.assertEqual(shared['custom_params']['seed'], '42')
+            ns['generate_chat_completion'].reset_mock()
+            with self.assertRaises(ValueError):
+                await ns['_generate_summary'](
+                    None,
+                    None,
+                    None,
+                    'original',
+                    {'original': {}},
+                    [],
+                    [],
+                    None,
+                    'TEMPLATE',
+                    compaction_params={'compact_model': 'missing'},
+                )
+            ns['generate_chat_completion'].assert_not_awaited()
+
     async def test_failed_summary_does_not_persist_a_checkpoint(self):
         self.summary.side_effect = ValueError('no usable summary')
         metadata = {'chat_id': 'saved-chat', 'message_id': None}
@@ -307,10 +463,21 @@ class ChatCompactionPromptTests(unittest.IsolatedAsyncioTestCase):
     def test_custom_template_is_removed_from_provider_parameters(self):
         load_functions('utils/payload.py', ['apply_params_to_form_data', 'remove_open_webui_params'], self.ns)
         for provider in ['openai', 'ollama']:
-            body = {'params': {'compact_prompt_template': 'PRIVATE INSTRUCTIONS', 'temperature': 0.5}}
+            body = {
+                'params': {
+                    'compact_prompt_template': 'PRIVATE INSTRUCTIONS',
+                    'compact_model': 'other',
+                    'compact_model_params': {'temperature': 0},
+                    'compact_thinking': 'disabled',
+                    'temperature': 0.5,
+                }
+            }
             result = self.ns['apply_params_to_form_data'](body, {'owned_by': provider})
             self.assertNotIn('compact_prompt_template', result)
             self.assertNotIn('compact_prompt_template', result.get('options', {}))
+            for key in ['compact_model', 'compact_model_params', 'compact_thinking']:
+                self.assertNotIn(key, result)
+                self.assertNotIn(key, result.get('options', {}))
         self.assertEqual(
             self.ns['remove_open_webui_params'](
                 {

@@ -148,6 +148,7 @@ async def compact_messages(
             snapshot['prompt_template'],
             bypass_system_prompt,
             snapshot=snapshot,
+            compaction_params=metadata.get('params') or {},
         )
     except Exception as error:
         failure = compaction_error(error, snapshot.get('model'))
@@ -246,6 +247,7 @@ async def compact_chat_branch(request, user, chat: Any, model_id: str, models: d
             summary,
             snapshot['prompt_template'],
             snapshot=snapshot,
+            compaction_params=chat_data.get('params') or {},
         )
     except Exception as error:
         raise compaction_error(error, snapshot.get('model')) from error
@@ -599,6 +601,7 @@ async def _generate_summary(
     summary_prompt_template: str,
     bypass_system_prompt: bool = False,
     snapshot: dict | None = None,
+    compaction_params: dict | None = None,
 ) -> str:
     from open_webui.utils.chat import generate_chat_completion
     from open_webui.utils.models import add_tether_model
@@ -609,7 +612,13 @@ async def _generate_summary(
         'task.model.params',
         'chat.context_compaction.model',
     )
-    context_compaction_model = task_config.get('chat.context_compaction.model')
+    compaction_params = compaction_params or {}
+    override_model = compaction_params.get('compact_model')
+    if override_model:
+        models = await add_tether_model(request, user, override_model, models)
+        if override_model not in models:
+            raise ValueError('The selected chat compaction model is unavailable')
+    context_compaction_model = override_model or task_config.get('chat.context_compaction.model')
     task_model_id = context_compaction_model if context_compaction_model in models else model_id
     if task_model_id not in models:
         raise ValueError('No available model for context compaction')
@@ -649,6 +658,32 @@ async def _generate_summary(
         task_model_params = {}
     task_model_params = {key: value for key, value in task_model_params.items() if value is not None and value != ''}
 
+    def prepare_payload(payload: dict) -> dict:
+        payload = apply_params_to_form_data(payload, models[task_model_id], copy.deepcopy(task_model_params))
+        overrides = compaction_params.get('compact_model_params') or {}
+        if not isinstance(overrides, dict):
+            raise ValueError('Compaction model parameters must be an object')
+        overrides = {key: value for key, value in overrides.items() if value is not None and value != ''}
+        custom = apply_params_to_form_data({'model': task_model_id}, models[task_model_id], copy.deepcopy(overrides))
+        for key in ('model', 'messages', 'metadata', 'stream', 'tools', 'params', 'previous_response_id'):
+            custom.pop(key, None)
+        if 'options' in custom:
+            payload['options'] = {**(payload.get('options') or {}), **custom.pop('options')}
+        payload.update(custom)
+        thinking = compaction_params.get('compact_thinking')
+        if thinking in ('disabled', 'enabled'):
+            enabled = thinking == 'enabled'
+            if models[task_model_id].get('owned_by') == 'ollama':
+                payload.setdefault('options', {})['think'] = enabled
+            else:
+                payload['thinking'] = {'type': thinking}
+                payload['enable_thinking'] = enabled
+                effort = payload.get('reasoning_effort')
+                payload['reasoning_effort'] = (
+                    (effort if effort and effort != 'none' else 'medium') if enabled else 'none'
+                )
+        return payload
+
     metadata = {
         **(request.state.metadata if hasattr(request.state, 'metadata') else {}),
         'task': 'context_compaction',
@@ -686,7 +721,7 @@ async def _generate_summary(
             payload['tools'] = copy.deepcopy(form_data['tools'])
         response = await generate_chat_completion(
             request,
-            form_data=apply_params_to_form_data(payload, models[task_model_id], task_model_params),
+            form_data=prepare_payload(payload),
             user=user,
             bypass_system_prompt=bypass_system_prompt,
         )
@@ -704,7 +739,7 @@ async def _generate_summary(
         'metadata': metadata,
     }
 
-    payload = apply_params_to_form_data(payload, models[task_model_id], task_model_params)
+    payload = prepare_payload(payload)
     response = await generate_chat_completion(request, form_data=payload, user=user)
     text = _response_text(response).strip()
     if text:

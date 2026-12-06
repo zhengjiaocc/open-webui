@@ -1299,6 +1299,11 @@ async def chat_completion(
             'compact_prompt_template',
             ((existing_chat.chat or {}).get('params') or {}).get('compact_prompt_template') if existing_chat else None,
         )
+        saved_compaction_params = ((existing_chat.chat or {}).get('params') or {}) if existing_chat else {}
+        chat_compaction_params = {
+            key: request_params.get(key, saved_compaction_params.get(key))
+            for key in ('compact_model', 'compact_model_params', 'compact_thinking')
+        }
         # Also when the user answers or writes in the sub-agent's own chat.
         request.state.subagent = bool(existing_chat and (existing_chat.meta or {}).get('type') == 'subagent')
         if existing_chat and existing_chat.user_id != user.id:
@@ -1358,6 +1363,7 @@ async def chat_completion(
                 'reasoning_tags': reasoning_tags,
                 'compact_token_threshold': compact_token_threshold,
                 'compact_prompt_template': compact_prompt_template,
+                **chat_compaction_params,
                 'function_calling': (
                     form_data.get('params', {}).get('function_calling')
                     or model_info_params.get('function_calling')
