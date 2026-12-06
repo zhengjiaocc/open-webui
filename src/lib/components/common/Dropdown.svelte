@@ -358,6 +358,9 @@
 	}
 
 	function handleKeydown(event: KeyboardEvent) {
+		// A detail dialog can be opened from an item in this dropdown. Let its
+		// Escape handler close the dialog before the parent menu is unmounted.
+		if (event.target instanceof Element && event.target.closest('[aria-modal="true"]')) return;
 		if (event.key === 'Escape' && show) {
 			closeDropdown();
 		}

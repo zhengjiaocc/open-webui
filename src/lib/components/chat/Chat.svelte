@@ -1974,6 +1974,13 @@
 				} else if (type === 'context_compaction') {
 					if (data?.checkpoint_message_id && history.messages[data.checkpoint_message_id]) {
 						history.messages[data.checkpoint_message_id].contextSummary = data.context_summary;
+						if (data.context_compactions) {
+							const checkpoint = history.messages[data.checkpoint_message_id];
+							checkpoint.meta = {
+								...checkpoint.meta,
+								contextCompactions: data.context_compactions
+							};
+						}
 						history = { ...history };
 					}
 					autoScrollToBottom();

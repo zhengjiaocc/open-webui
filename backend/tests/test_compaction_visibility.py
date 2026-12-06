@@ -158,6 +158,32 @@ class CompactionVisibilityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sum(event['kind'] == 'tool_loop' for event in events), 2)
         self.assertEqual(len(self.ns['_compaction_history'](messages[:2])), 2)
 
+    def test_snapshot_history_preserves_repeated_runs_and_deduplicates_output_by_id(self):
+        snapshot = {
+            'id': 'run1',
+            'prompt_template': 'saved prompt',
+            'prompt_source': 'chat',
+            'model': 'summary-model',
+            'completed_at': 1234567890,
+        }
+        messages = [
+            {
+                'id': 'u',
+                'contextSummary': 'latest',
+                'meta': {'contextCompactions': [{'summary': 'legacy'}, {'summary': 'latest', 'compaction': snapshot}]},
+            },
+            {
+                'id': 'a',
+                'output': [{'type': 'open_webui:context_compaction', 'summary': 'latest', 'compaction': snapshot}],
+            },
+        ]
+        records = self.ns['_compaction_history'](messages)
+        self.assertEqual(len(records), 2)
+        self.assertIsNone(records[0]['compaction'])
+        self.assertEqual(records[1]['compaction']['model'], 'summary-model')
+        self.assertEqual(records[1]['timestamp'], 1234567890)
+        self.assertFalse(records[1]['timestamp_is_boundary'])
+
     async def test_details_follow_the_selected_branch_and_show_current_prompt_without_rendering_chat(self):
         configs = [
             ({'compact_prompt_template': 'CUSTOM'}, 'GLOBAL', 'chat', 'CUSTOM'),

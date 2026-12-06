@@ -11,6 +11,10 @@ export type ContextMessage = {
 	files?: unknown[];
 	usage?: Record<string, unknown>;
 	info?: { usage?: Record<string, unknown> };
+	meta?: {
+		contextCompactions?: { summary: string; compaction?: CompactionSnapshot }[];
+		[key: string]: unknown;
+	};
 };
 
 export type ContextHistory = {
@@ -24,12 +28,23 @@ type CompactionItem = {
 	summary?: string;
 	call_id?: string;
 	checkpoint_message_id?: string;
+	compaction?: CompactionSnapshot;
 	[key: string]: unknown;
 };
 
 const summaryOf = (message: ContextMessage) => {
 	const value = message.contextSummary || message.context_summary;
 	return typeof value === 'string' && value.trim() ? value : '';
+};
+
+export type CompactionSnapshot = {
+	id: string;
+	prompt_template: string;
+	prompt_source: string;
+	model: string;
+	started_at: number;
+	completed_at?: number;
+	method?: string;
 };
 
 export type CompactionRecord = {
@@ -39,22 +54,37 @@ export type CompactionRecord = {
 	summary: string;
 	summary_chars: number;
 	timestamp?: number;
+	timestamp_is_boundary?: boolean;
+	compaction?: CompactionSnapshot | null;
 };
 
 export const getCompactionHistory = (messages: ContextMessage[]): CompactionRecord[] => {
 	const checkpoints = new Set(messages.map(summaryOf).filter(Boolean));
+	const seen = new Set<string>();
 	return messages.flatMap((message) => {
 		const records: CompactionRecord[] = [];
 		const summary = summaryOf(message);
-		if (summary)
+		const saved = message.meta?.contextCompactions?.length
+			? message.meta.contextCompactions
+			: summary
+				? [{ summary, compaction: undefined }]
+				: [];
+		for (const [index, record] of saved.entries()) {
+			const snapshot = record.compaction;
+			const id = snapshot?.id ?? `checkpoint:${message.id}:${index}`;
+			seen.add(id);
+			checkpoints.add(record.summary);
 			records.push({
-				id: `checkpoint:${message.id}`,
+				id,
 				message_id: message.id,
 				kind: 'checkpoint',
-				summary,
-				summary_chars: summary.length,
-				timestamp: message.timestamp
+				summary: record.summary,
+				summary_chars: record.summary.length,
+				timestamp: snapshot?.completed_at ?? message.timestamp,
+				timestamp_is_boundary: !snapshot?.completed_at,
+				compaction: snapshot
 			});
+		}
 		for (const [index, item] of ((message.output ?? []) as CompactionItem[]).entries()) {
 			if (
 				item.type !== 'open_webui:context_compaction' ||
@@ -62,14 +92,22 @@ export const getCompactionHistory = (messages: ContextMessage[]): CompactionReco
 				['in_progress', 'failed'].includes(item.status ?? '')
 			)
 				continue;
-			if (!item.call_id && checkpoints.has(item.summary)) continue;
+			if (
+				(item.compaction?.id && seen.has(item.compaction.id)) ||
+				(!item.call_id && checkpoints.has(item.summary))
+			)
+				continue;
+			const id = String(item.compaction?.id ?? item.id ?? `output:${message.id}:${index}`);
+			seen.add(id);
 			records.push({
-				id: String(item.id ?? `output:${message.id}:${index}`),
+				id,
 				message_id: message.id,
 				kind: item.call_id ? 'tool_loop' : 'automatic',
 				summary: item.summary,
 				summary_chars: item.summary.length,
-				timestamp: message.timestamp
+				timestamp: item.compaction?.completed_at ?? message.timestamp,
+				timestamp_is_boundary: !item.compaction?.completed_at,
+				compaction: item.compaction
 			});
 		}
 		return records;

@@ -2247,7 +2247,7 @@ async def process_chat_payload(request, form_data, user, metadata, model):
                 await emit_initial_output()
             raise
         if item:
-            item.update(status='completed', summary=result[1])
+            item.update(status='completed', summary=result[1], compaction=metadata.get('last_compaction'))
             await emit_initial_output()
         return result
 
@@ -6318,6 +6318,7 @@ async def streaming_chat_response_handler(response, ctx):
                                             if message.get('tool_calls')
                                         ),
                                         summary=context_summary,
+                                        compaction=metadata.get('last_compaction'),
                                     )
                                     await emit_output()
                             except Exception:

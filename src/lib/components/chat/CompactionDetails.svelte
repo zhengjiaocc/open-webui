@@ -10,6 +10,8 @@
 		type ContextMessage
 	} from '$lib/utils/contextUsage';
 	import Spinner from '$lib/components/common/Spinner.svelte';
+	import Modal from '$lib/components/common/Modal.svelte';
+	import XMark from '$lib/components/icons/XMark.svelte';
 
 	const i18n = getContext<Writable<I18n>>('i18n');
 	export let show = true;
@@ -23,6 +25,10 @@
 	let failed = false;
 	let requestKey = '';
 	let generation = 0;
+	let showDetails = false;
+	let selected: CompactionRecord | null = null;
+	let selectedTab: 'summary' | 'prompt' = 'summary';
+	let showCurrentPrompt = false;
 	$: key = show
 		? `${chatId}:${currentId}:${getCompactionHistory(messages)
 				.map((event) => `${event.id}:${event.summary_chars}`)
@@ -93,26 +99,17 @@
 			>
 		</div>
 	{:else}
-		<details class="mb-2 rounded-lg bg-base-50 px-2 py-1.5 dark:bg-base-900">
-			<summary class="cursor-pointer font-medium">{$i18n.t('Current compaction prompt')}</summary>
-			<p class="mt-2 text-base-500">
-				{$i18n.t('Prompt source')}: {prompt?.source === 'chat'
-					? $i18n.t('Chat Compaction Prompt')
-					: prompt?.source === 'global'
-						? $i18n.t('Global compaction prompt')
-						: prompt?.source === 'default'
-							? $i18n.t('Built-in compaction prompt')
-							: $i18n.t('unknown')}
-			</p>
-			<p class="mt-1 text-[0.625rem] leading-4 text-base-500">
-				{$i18n.t(
-					'This is the current saved prompt for the next compaction. Previous runs did not store prompt snapshots. Edit it in Chat Controls. Template variables receive the conversation automatically.'
-				)}
-			</p>
-			<pre
-				class="mt-2 max-h-60 overflow-y-auto whitespace-pre-wrap break-words font-sans text-xs leading-5">{prompt?.template ||
-					$i18n.t('No chat-specific prompt is configured.')}</pre>
-		</details>
+		<button
+			type="button"
+			class="mb-2 w-full rounded-lg bg-base-50 px-2 py-2 text-left font-medium hover:bg-base-100 dark:bg-base-900 dark:hover:bg-base-800"
+			on:click={() => {
+				showCurrentPrompt = true;
+				selected = null;
+				showDetails = true;
+			}}
+		>
+			{$i18n.t('Current compaction prompt')} · {$i18n.t('View details')}
+		</button>
 		<div class="mb-1 flex items-center justify-between gap-2 font-medium">
 			<span>{$i18n.t('Compaction history')}</span><span>{events.length}</span>
 		</div>
@@ -127,21 +124,26 @@
 		>
 			{#each [...events].reverse() as event, index (event.id)}
 				<li>
-					<details class="rounded-lg border border-base-100 px-2 py-1.5 dark:border-base-800">
-						<summary class="cursor-pointer leading-5">
-							<span class="font-medium">#{events.length - index}</span> · {event.kind ===
-							'tool_loop'
-								? $i18n.t('During tool calls')
-								: $i18n.t('Message checkpoint')}
-							<span class="block text-[0.625rem] text-base-500"
-								>{timestamp(event.timestamp)} · {$i18n.t('{{count}} summary characters', {
-									count: event.summary_chars
-								})}</span
-							>
-						</summary>
-						<pre
-							class="mt-2 max-h-60 overflow-y-auto whitespace-pre-wrap break-words font-sans text-xs leading-5">{event.summary}</pre>
-					</details>
+					<button
+						type="button"
+						class="w-full rounded-lg border border-base-100 px-2 py-2 text-left leading-5 hover:bg-base-50 dark:border-base-800 dark:hover:bg-base-900"
+						on:click={() => {
+							selected = event;
+							selectedTab = 'summary';
+							showCurrentPrompt = false;
+							showDetails = true;
+						}}
+					>
+						<span class="font-medium">#{events.length - index}</span> · {event.kind === 'tool_loop'
+							? $i18n.t('During tool calls')
+							: $i18n.t('Message checkpoint')}
+						<span class="float-right text-base-500">{$i18n.t('View details')}</span>
+						<span class="block text-[0.625rem] text-base-500"
+							>{timestamp(event.timestamp)} · {$i18n.t('{{count}} summary characters', {
+								count: event.summary_chars
+							})}</span
+						>
+					</button>
 				</li>
 			{:else}
 				<li class="py-2 text-base-500">{$i18n.t('No saved compaction records on this branch.')}</li>
@@ -149,3 +151,91 @@
 		</ol>
 	{/if}
 </section>
+
+<Modal bind:show={showDetails} size="xl" ariaLabel={$i18n.t('Compaction details')}>
+	<div class="p-3 sm:p-5">
+		<div class="mb-4 flex items-center justify-between gap-3">
+			<h2 class="text-lg font-medium">
+				{showCurrentPrompt ? $i18n.t('Current compaction prompt') : $i18n.t('Compaction details')}
+			</h2>
+			<button
+				type="button"
+				class="rounded-full p-1 hover:bg-base-100 dark:hover:bg-base-800"
+				aria-label={$i18n.t('Close')}
+				on:click={() => (showDetails = false)}><XMark className="size-5" /></button
+			>
+		</div>
+		{#if showCurrentPrompt}
+			<p class="mb-3 text-sm">
+				{$i18n.t('Prompt source')}: {prompt?.source === 'chat'
+					? $i18n.t('Chat Compaction Prompt')
+					: prompt?.source === 'global'
+						? $i18n.t('Global compaction prompt')
+						: $i18n.t('Built-in compaction prompt')}
+			</p>
+			<p class="mb-3 text-xs text-base-500">
+				{$i18n.t(
+					'This is the current saved prompt for the next compaction. It does not replace historical prompt snapshots.'
+				)}
+			</p>
+			<pre
+				class="max-h-[65vh] overflow-y-auto whitespace-pre-wrap break-words rounded-xl bg-base-50 p-4 font-sans text-sm leading-6 dark:bg-base-950">{prompt?.template ||
+					$i18n.t('No chat-specific prompt is configured.')}</pre>
+		{:else if selected}
+			<div class="mb-4 flex flex-wrap gap-x-5 gap-y-1 text-xs text-base-500">
+				<span
+					>{selected.timestamp_is_boundary
+						? $i18n.t('Associated message time')
+						: $i18n.t('Compaction completed at')}: {timestamp(selected.timestamp)}</span
+				>
+				<span>{$i18n.t('Model')}: {selected.compaction?.model || $i18n.t('Not recorded')}</span>
+				{#if selected.compaction?.method === 'text_fallback'}<span
+						>{$i18n.t('Local text fallback was used.')}</span
+					>{/if}
+			</div>
+			<div class="mb-4 flex gap-2">
+				<button
+					type="button"
+					class="rounded-lg px-3 py-2 text-sm"
+					class:bg-base-100={selectedTab === 'summary'}
+					class:dark:bg-base-800={selectedTab === 'summary'}
+					on:click={() => (selectedTab = 'summary')}>{$i18n.t('Compaction summary')}</button
+				>
+				<button
+					type="button"
+					class="rounded-lg px-3 py-2 text-sm"
+					class:bg-base-100={selectedTab === 'prompt'}
+					class:dark:bg-base-800={selectedTab === 'prompt'}
+					on:click={() => (selectedTab = 'prompt')}
+					>{$i18n.t('Prompt used for this compaction')}</button
+				>
+			</div>
+			{#if selectedTab === 'summary'}
+				<pre
+					class="max-h-[65vh] overflow-y-auto whitespace-pre-wrap break-words rounded-xl bg-base-50 p-4 font-sans text-sm leading-6 dark:bg-base-950">{selected.summary}</pre>
+			{:else if selected.compaction?.prompt_template}
+				<p class="mb-3 text-xs text-base-500">
+					{$i18n.t(
+						'Saved prompt template from this run. Conversation variables are not expanded here.'
+					)}
+				</p>
+				<p class="mb-3 text-xs text-base-500">
+					{$i18n.t('Prompt source')}: {selected.compaction.prompt_source === 'chat'
+						? $i18n.t('Chat Compaction Prompt')
+						: selected.compaction.prompt_source === 'global'
+							? $i18n.t('Global compaction prompt')
+							: $i18n.t('Built-in compaction prompt')}
+				</p>
+				<pre
+					class="max-h-[60vh] overflow-y-auto whitespace-pre-wrap break-words rounded-xl bg-base-50 p-4 font-sans text-sm leading-6 dark:bg-base-950">{selected
+						.compaction.prompt_template}</pre>
+			{:else}
+				<p class="rounded-xl bg-base-50 p-4 text-sm dark:bg-base-950">
+					{$i18n.t(
+						'This older compaction did not record its prompt. The current prompt cannot reconstruct it.'
+					)}
+				</p>
+			{/if}
+		{/if}
+	</div>
+</Modal>

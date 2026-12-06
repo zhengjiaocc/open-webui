@@ -2,6 +2,8 @@
 
 import ast
 import logging
+import time
+import uuid
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -38,11 +40,16 @@ class ChatCompactionPromptTests(unittest.IsolatedAsyncioTestCase):
             'is_empty_reply': lambda message: False,
             'get_message_list': lambda messages, current_id: list(messages.values()),
             'log': logging.getLogger(__name__),
+            'time': time,
+            'uuid': uuid,
+            'DEFAULT_CONTEXT_COMPACTION_PROMPT': 'BUILTIN',
         }
         load_functions(
             'utils/context_compaction.py',
             [
                 '_resolve_prompt_template',
+                '_compaction_snapshot',
+                '_save_compaction_checkpoint',
                 'compact_messages',
                 'compact_chat_branch',
                 '_apply_latest_summary_checkpoint',
@@ -131,15 +138,99 @@ class ChatCompactionPromptTests(unittest.IsolatedAsyncioTestCase):
         result = await self.ns['compact_chat_branch'](None, None, chat, 'model', {})
         self.assertTrue(result['compacted'])
         self.assertTrue(self.summary.await_args.args[8].startswith('keep timeline'))
-        self.chats.upsert_message_to_chat_by_id_and_message_id.assert_awaited_once_with(
-            'chat-1',
-            'a',
-            {'contextSummary': 'new summary'},
-            touch=False,
-        )
+        saved = self.chats.upsert_message_to_chat_by_id_and_message_id.await_args
+        self.assertEqual(saved.args[:2], ('chat-1', 'a'))
+        self.assertEqual(saved.args[2]['contextSummary'], 'new summary')
+        record = saved.args[2]['meta']['contextCompactions'][0]
+        self.assertTrue(record['compaction']['prompt_template'].startswith('keep timeline'))
+        self.assertEqual(record['compaction']['prompt_source'], 'chat')
+        self.assertEqual(record['compaction']['model'], 'model')
+        self.assertIn('completed_at', record['compaction'])
         chat.chat['params']['compact_prompt_template'] = ''
         await self.ns['compact_chat_branch'](None, None, chat, 'model', {})
         self.assertEqual(self.summary.await_args.args[8], 'GLOBAL')
+
+    async def test_repeated_checkpoint_preserves_old_summary_and_prompt_snapshots(self):
+        messages = {'u': {'id': 'u', 'contextSummary': 'legacy summary', 'meta': {'other': 'keep'}}}
+        self.chats.get_messages_map_by_chat_id.side_effect = lambda chat_id: messages
+
+        async def save(chat_id, message_id, data, **kwargs):
+            messages[message_id].update(data)
+
+        self.chats.upsert_message_to_chat_by_id_and_message_id.side_effect = save
+        first = self.ns['_compaction_snapshot']('', {'compact_prompt_template': 'FIRST'}, 'model-a')
+        second = self.ns['_compaction_snapshot']('SECOND', {}, 'model-b')
+        await self.ns['_save_compaction_checkpoint']('chat', 'u', 'summary one', first)
+        await self.ns['_save_compaction_checkpoint']('chat', 'u', 'summary two', second)
+        records = messages['u']['meta']['contextCompactions']
+        self.assertEqual(len(records), 3)
+        self.assertNotIn('compaction', records[0])
+        self.assertTrue(records[1]['compaction']['prompt_template'].startswith('FIRST'))
+        self.assertEqual(records[2]['compaction']['prompt_template'], 'SECOND')
+        self.assertEqual(messages['u']['meta']['other'], 'keep')
+        self.assertEqual(messages['u']['contextSummary'], 'summary two')
+        self.assertNotEqual(first['id'], second['id'])
+
+    def test_snapshot_distinguishes_default_global_and_chat_templates(self):
+        for global_template, params, source in [
+            ('', {}, 'default'),
+            ('GLOBAL', {}, 'global'),
+            ('GLOBAL', {'compact_prompt_template': 'CHAT'}, 'chat'),
+        ]:
+            snapshot = self.ns['_compaction_snapshot'](global_template, params, 'model')
+            self.assertEqual(snapshot['prompt_source'], source)
+            self.assertTrue(snapshot['prompt_template'])
+            self.assertNotIn('content', snapshot)
+
+    async def test_generator_records_actual_summary_model_and_text_fallback(self):
+        source = ast.parse((ROOT / 'utils/context_compaction.py').read_text(encoding='utf-8'))
+        function = next(
+            node for node in source.body if isinstance(node, ast.AsyncFunctionDef) and node.name == '_generate_summary'
+        )
+        # Replace only the provider imports; exercise the real model selection/render/fallback flow.
+        function.body = [node for node in function.body if not isinstance(node, (ast.Import, ast.ImportFrom))]
+        for response, expected_method in [
+            ({'text': 'model summary'}, 'summary_prompt'),
+            ({'text': ''}, 'text_fallback'),
+        ]:
+            ns = {
+                'Any': object,
+                'add_tether_model': AsyncMock(side_effect=lambda request, user, model, models: models),
+                'Config': SimpleNamespace(
+                    get_many=AsyncMock(return_value={'chat.context_compaction.model': 'dedicated'})
+                ),
+                'DEFAULT_CONTEXT_COMPACTION_PROMPT': 'DEFAULT',
+                '_message_prefix': lambda message: message['content'],
+                'convert_output_to_messages': lambda output: [],
+                'get_content_from_message': lambda message: message.get('content'),
+                'get_last_user_message': lambda messages: 'synthetic',
+                'replace_prompt_variable': lambda template, value: template,
+                'replace_messages_variable': lambda template, messages, *args: template,
+                'prompt_variables_template': lambda template, variables: template,
+                'prompt_template': AsyncMock(side_effect=lambda template, user: template),
+                'apply_params_to_form_data': lambda payload, model, params: payload,
+                'generate_chat_completion': AsyncMock(return_value=response),
+                '_response_text': lambda value: value['text'],
+            }
+            exec(
+                compile(ast.fix_missing_locations(ast.Module(body=[function], type_ignores=[])), 'generator', 'exec'),
+                ns,
+            )
+            snapshot = {}
+            await ns['_generate_summary'](
+                SimpleNamespace(state=SimpleNamespace()),
+                None,
+                None,
+                'original',
+                {'original': {}, 'dedicated': {}},
+                [{'role': 'user', 'content': 'old'}],
+                [{'role': 'user', 'content': 'new'}],
+                None,
+                'TEMPLATE',
+                snapshot=snapshot,
+            )
+            self.assertEqual(snapshot['model'], 'dedicated')
+            self.assertEqual(snapshot['method'], expected_method)
 
     def test_custom_template_is_removed_from_provider_parameters(self):
         load_functions('utils/payload.py', ['apply_params_to_form_data', 'remove_open_webui_params'], self.ns)

@@ -16,6 +16,40 @@ const round = (id: string) => [
 ];
 
 describe('compaction visibility and active context', () => {
+	it('preserves repeated checkpoint runs and snapshot metadata without double-counting output', () => {
+		const snapshot = {
+			id: 'run',
+			prompt_template: 'saved prompt',
+			prompt_source: 'chat',
+			model: 'summary-model',
+			started_at: 100,
+			completed_at: 101
+		};
+		const records = getCompactionHistory([
+			{
+				id: 'u',
+				contextSummary: 'new',
+				meta: {
+					contextCompactions: [{ summary: 'legacy' }, { summary: 'new', compaction: snapshot }]
+				}
+			},
+			{
+				id: 'a',
+				output: [
+					{
+						type: 'open_webui:context_compaction',
+						status: 'completed',
+						summary: 'new',
+						compaction: snapshot
+					}
+				]
+			}
+		]);
+		expect(records).toHaveLength(2);
+		expect(records[0].compaction).toBeUndefined();
+		expect(records[1].compaction?.prompt_template).toBe('saved prompt');
+		expect(records[1].timestamp).toBe(101);
+	});
 	it('lists all saved compactions and deduplicates the automatic response marker', () => {
 		const checkpoints = Array.from({ length: 7 }, (_, i) => ({
 			id: `u${i}`,

@@ -3,6 +3,8 @@ from __future__ import annotations
 import copy
 import logging
 import re
+import time
+import uuid
 from dataclasses import dataclass
 from itertools import takewhile
 from typing import Any
@@ -98,6 +100,8 @@ async def compact_messages(
     if not split.compacted:
         return [*split.system_messages, *split.messages], split.summary, []
 
+    config = await _load_config()
+    snapshot = _compaction_snapshot(config['prompt_template'], metadata.get('params') or {}, model_id)
     new_summary = await _generate_summary(
         request,
         form_data,
@@ -107,21 +111,20 @@ async def compact_messages(
         split.compacted,
         split.messages,
         split.summary,
-        _resolve_prompt_template((await _load_config())['prompt_template'], metadata.get('params') or {}),
+        snapshot['prompt_template'],
         bypass_system_prompt,
+        snapshot=snapshot,
     )
+    snapshot['completed_at'] = time.time()
+    metadata['last_compaction'] = snapshot
 
     chat_id = metadata.get('chat_id')
     checkpoint = split.messages[0]
     checkpoint_message_id = checkpoint.get('id') or metadata.get('user_message_id') or metadata.get('message_id')
     # Only whole-turn user boundaries correspond to persisted chat checkpoints.
+    checkpoint_meta = None
     if checkpoint.get('role') == 'user' and is_saved_chat_id(chat_id) and checkpoint_message_id:
-        await Chats.upsert_message_to_chat_by_id_and_message_id(
-            chat_id,
-            checkpoint_message_id,
-            {'contextSummary': new_summary},
-            touch=False,
-        )
+        checkpoint_meta = await _save_compaction_checkpoint(chat_id, checkpoint_message_id, new_summary, snapshot)
 
     log.info(
         'Compacted chat context for chat=%s checkpoint=%s response=%s dropped=%d kept=%d summary_chars=%d',
@@ -140,7 +143,11 @@ async def compact_messages(
         await event_emitter(
             {
                 'type': 'context_compaction',
-                'data': {'checkpoint_message_id': checkpoint.get('id'), 'context_summary': new_summary},
+                'data': {
+                    'checkpoint_message_id': checkpoint.get('id'),
+                    'context_summary': new_summary,
+                    'context_compactions': (checkpoint_meta or {}).get('contextCompactions'),
+                },
             }
         )
 
@@ -188,6 +195,7 @@ async def compact_chat_branch(request, user, chat: Any, model_id: str, models: d
     if not compacted:
         return {'ok': True, 'compacted': False, 'reason': 'too_short'}
 
+    snapshot = _compaction_snapshot(config['prompt_template'], chat_data.get('params') or {}, model_id)
     new_summary = await _generate_summary(
         request,
         None,
@@ -197,11 +205,11 @@ async def compact_chat_branch(request, user, chat: Any, model_id: str, models: d
         compacted,
         messages,
         summary,
-        _resolve_prompt_template(config['prompt_template'], chat_data.get('params') or {}),
+        snapshot['prompt_template'],
+        snapshot=snapshot,
     )
-    await Chats.upsert_message_to_chat_by_id_and_message_id(
-        chat.id, current_id, {'contextSummary': new_summary}, touch=False
-    )
+    snapshot['completed_at'] = time.time()
+    await _save_compaction_checkpoint(chat.id, current_id, new_summary, snapshot)
 
     return {
         'ok': True,
@@ -228,6 +236,36 @@ async def _load_config() -> dict:
         'retention_percentage': _clamp_retention_percentage(values.get('chat.context_compaction.retention_percentage')),
         'prompt_template': values.get('chat.context_compaction.prompt_template', '') or '',
     }
+
+
+def _compaction_snapshot(global_template: str, params: dict, model_id: str) -> dict:
+    custom = params.get('compact_prompt_template')
+    custom = custom if isinstance(custom, str) and custom.strip() else ''
+    return {
+        'id': str(uuid.uuid4()),
+        'prompt_source': 'chat' if custom else 'global' if global_template.strip() else 'default',
+        'prompt_template': _resolve_prompt_template(global_template, params).strip()
+        or DEFAULT_CONTEXT_COMPACTION_PROMPT,
+        'model': model_id,
+        'started_at': time.time(),
+    }
+
+
+async def _save_compaction_checkpoint(chat_id: str, message_id: str, summary: str, snapshot: dict):
+    # Preserve every future run even when the same checkpoint is summarized again.
+    messages = await Chats.get_messages_map_by_chat_id(chat_id) or {}
+    message = messages.get(message_id) or {}
+    meta = dict(message.get('meta') or {})
+    records = list(meta.get('contextCompactions') or [])
+    previous = _get_context_summary_from_message(message)
+    if previous and not records:
+        records.append({'summary': previous})  # legacy, explicitly lacks a prompt snapshot
+    records.append({'summary': summary, 'compaction': dict(snapshot)})
+    meta['contextCompactions'] = records
+    await Chats.upsert_message_to_chat_by_id_and_message_id(
+        chat_id, message_id, {'contextSummary': summary, 'meta': meta}, touch=False
+    )
+    return meta
 
 
 def _resolve_prompt_template(global_template: str, params: dict) -> str:
@@ -319,17 +357,30 @@ def _compaction_history(messages: list[dict]) -> list[dict]:
     """Saved evidence on one branch, not an exact historical audit log."""
     events = []
     checkpoints = {value for message in messages if (value := _get_context_summary_from_message(message))}
+    seen = set()
     for message in messages:
-        if summary := _get_context_summary_from_message(message):
+        saved = (message.get('meta') or {}).get('contextCompactions') or []
+        checkpoint_summary = _get_context_summary_from_message(message)
+        if not saved and checkpoint_summary:
+            saved = [{'summary': checkpoint_summary}]
+        for index, record in enumerate(saved):
+            summary = record.get('summary')
+            if not isinstance(summary, str) or not summary.strip():
+                continue
+            snapshot = record.get('compaction') or {}
+            event_id = snapshot.get('id') or f'checkpoint:{message.get("id")}:{index}'
+            seen.add(event_id)
+            checkpoints.add(summary)
             events.append(
                 {
-                    'id': f'checkpoint:{message.get("id")}',
+                    'id': event_id,
                     'message_id': message.get('id'),
                     'kind': 'checkpoint',
                     'summary': summary,
                     'summary_chars': len(summary),
-                    'timestamp': message.get('timestamp'),
-                    'timestamp_is_boundary': True,
+                    'timestamp': snapshot.get('completed_at') or message.get('timestamp'),
+                    'timestamp_is_boundary': not bool(snapshot.get('completed_at')),
+                    'compaction': snapshot or None,
                 }
             )
         for index, item in enumerate(message.get('output') or []):
@@ -339,17 +390,21 @@ def _compaction_history(messages: list[dict]) -> list[dict]:
                 continue
             # Automatic completion is displayed again on the response. It is the
             # same event as the saved checkpoint, not another compaction.
-            if not item.get('call_id') and item['summary'] in checkpoints:
+            snapshot = item.get('compaction') or {}
+            if snapshot.get('id') in seen or (not item.get('call_id') and item['summary'] in checkpoints):
                 continue
+            event_id = snapshot.get('id') or item.get('id') or f'output:{message.get("id")}:{index}'
+            seen.add(event_id)
             events.append(
                 {
-                    'id': item.get('id') or f'output:{message.get("id")}:{index}',
+                    'id': event_id,
                     'message_id': message.get('id'),
                     'kind': 'tool_loop' if item.get('call_id') else 'automatic',
                     'summary': item['summary'],
                     'summary_chars': len(item['summary']),
-                    'timestamp': message.get('timestamp'),
-                    'timestamp_is_boundary': True,
+                    'timestamp': snapshot.get('completed_at') or message.get('timestamp'),
+                    'timestamp_is_boundary': not bool(snapshot.get('completed_at')),
+                    'compaction': snapshot or None,
                 }
             )
     return events
@@ -376,7 +431,7 @@ async def get_chat_compaction_details(chat: Any, current_id: str | None = None) 
         'prompt': {
             'source': 'chat' if custom else 'global' if configured.strip() else 'default',
             'template': prompt.strip() or DEFAULT_CONTEXT_COMPACTION_PROMPT,
-            'historical_snapshots_available': False,
+            'historical_snapshots_available': any(event.get('compaction') for event in events),
         },
     }
 
@@ -502,6 +557,7 @@ async def _generate_summary(
     summary: str | None,
     summary_prompt_template: str,
     bypass_system_prompt: bool = False,
+    snapshot: dict | None = None,
 ) -> str:
     from open_webui.utils.chat import generate_chat_completion
     from open_webui.utils.models import add_tether_model
@@ -516,6 +572,8 @@ async def _generate_summary(
     task_model_id = context_compaction_model if context_compaction_model in models else model_id
     if task_model_id not in models:
         raise ValueError('No available model for context compaction')
+    if snapshot is not None:
+        snapshot['model'] = task_model_id
 
     summary_prompt_template = summary_prompt_template.strip() or DEFAULT_CONTEXT_COMPACTION_PROMPT
     boundary_prefix = _message_prefix(messages[0])
@@ -596,6 +654,8 @@ async def _generate_summary(
             response = None
         text = _response_text(response).strip()
         if text:
+            if snapshot is not None:
+                snapshot['method'] = 'cached_history'
             return text
 
     prompt = await render_prompt(summary_prompt_template)
@@ -610,6 +670,8 @@ async def _generate_summary(
     response = await generate_chat_completion(request, form_data=payload, user=user)
     text = _response_text(response).strip()
     if text:
+        if snapshot is not None:
+            snapshot['method'] = 'summary_prompt'
         return text
 
     parts = [summary] if summary else []
@@ -617,6 +679,8 @@ async def _generate_summary(
         content = get_content_from_message(message)
         if content:
             parts.append(f'- {message.get("role", "unknown")}: {content[:500]}')
+    if snapshot is not None:
+        snapshot['method'] = 'text_fallback'
     return '\n'.join(parts)[:4000]
 
 
