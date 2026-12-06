@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
 	estimateContextTokens,
 	resolveCompactionThreshold,
+	previewOutgoingHistory,
 	estimateCompactionTurns,
 	estimateMessagesTokens,
 	estimateTokens,
@@ -11,6 +12,87 @@ import {
 } from './contextUsage';
 
 const usage = (value?: Record<string, unknown>) => Number(value?.total_tokens ?? 0);
+
+describe('history carried by the next message', () => {
+	const history = (turns: number) => {
+		const messages = Object.fromEntries(
+			Array.from({ length: turns * 2 }, (_, i) => [
+				String(i),
+				{
+					id: String(i),
+					parentId: i ? String(i - 1) : null,
+					role: i % 2 ? 'assistant' : 'user',
+					content: 'synthetic',
+					done: true
+				}
+			])
+		);
+		return { currentId: String(turns * 2 - 1), messages };
+	};
+	it('counts one user/reply as a turn and never counts the draft', () => {
+		expect(previewOutgoingHistory(history(10), null, 'new question', false)).toMatchObject({
+			turns: 10,
+			hasSummary: false,
+			partial: false
+		});
+		expect(
+			previewOutgoingHistory({ currentId: null, messages: {} }, null, 'first question', true).turns
+		).toBe(0);
+	});
+	it('uses only the active branch and the latest summary boundary', () => {
+		const data = history(10);
+		Object.assign(data.messages['10'], { contextSummary: 'summary' });
+		Object.assign(data.messages, { other: { role: 'user', content: 'another branch' } });
+		expect(previewOutgoingHistory(data, null, '', true)).toMatchObject({
+			turns: 5,
+			hasSummary: true
+		});
+		expect(previewOutgoingHistory(data, null, '', false).turns).toBe(10);
+	});
+	it('predicts a whole-turn split including the draft when the threshold is crossed', () => {
+		const data = history(10);
+		const before = JSON.stringify(data);
+		const usage = { estimated_tokens: 990, threshold: 1000, retention_percentage: 40 };
+		expect(previewOutgoingHistory(data, usage, 'x'.repeat(100), true)).toMatchObject({
+			turns: 4,
+			hasSummary: true,
+			willCompact: true,
+			predicted: true
+		});
+		expect(previewOutgoingHistory(data, usage, '', true).turns).toBe(10);
+		expect(JSON.stringify(data)).toBe(before);
+	});
+	it('uses server counts for lazy history and ignores stale counts from another branch', () => {
+		const data = history(10);
+		for (let i = 0; i < 16; i++) delete data.messages[String(i)];
+		const usage = {
+			current_message_id: '19',
+			context_turns: 20,
+			context_messages: 40,
+			compaction_summary: 'saved'
+		};
+		expect(previewOutgoingHistory(data, usage, '', true)).toMatchObject({
+			turns: 20,
+			hasSummary: true,
+			partial: false
+		});
+		expect(
+			previewOutgoingHistory(data, { ...usage, current_message_id: 'other' }, '', true)
+		).toMatchObject({ turns: 2, hasSummary: false, partial: true });
+	});
+	it('can identify a loaded boundary from server metadata without loading old text', () => {
+		const data = history(10);
+		for (let i = 0; i < 16; i++) delete data.messages[String(i)];
+		expect(
+			previewOutgoingHistory(
+				data,
+				{ current_message_id: '19', context_first_message_id: '16', compaction_summary: 'saved' },
+				'',
+				true
+			)
+		).toMatchObject({ turns: 2, hasSummary: true, partial: false });
+	});
+});
 
 describe('compaction threshold precedence', () => {
 	it('prefers the chat override and respects the administrator cap', () => {
@@ -167,6 +249,27 @@ describe('compaction visibility and active context', () => {
 		expect(getCompactionState([checkpoint, failed])).toMatchObject({
 			status: 'failed',
 			summary: 'saved'
+		});
+	});
+	it('retains a tool-loop boundary without counting tool calls as conversation turns', () => {
+		const data = {
+			currentId: '5',
+			messages: {
+				'4': { id: '4', parentId: null, role: 'user', content: 'question' },
+				'5': { id: '5', parentId: '4', role: 'assistant', content: 'reply' }
+			}
+		};
+		Object.assign(data.messages['5'], {
+			output: [
+				...round('old'),
+				...round('kept'),
+				{ type: 'open_webui:context_compaction', call_id: 'kept', summary: 'earlier turns' }
+			]
+		});
+		expect(previewOutgoingHistory(data, null, 'next question', true)).toMatchObject({
+			turns: 1,
+			hasSummary: true,
+			partial: false
 		});
 	});
 });

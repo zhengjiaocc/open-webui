@@ -402,6 +402,10 @@ async def get_chat_context_usage(chat: Any, model_id: str | None = None) -> dict
         'compaction_summary': summary,
         'current_message_id': current_id,
         'compaction_count': compaction_count,
+        'context_turns': sum(message.get('role') == 'user' for message in messages),
+        'context_messages': len(messages),
+        'context_first_message_id': messages[0].get('id') if messages else None,
+        'retention_percentage': config.get('retention_percentage', 40),
     }
 
 

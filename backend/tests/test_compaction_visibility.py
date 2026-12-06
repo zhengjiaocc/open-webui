@@ -133,6 +133,10 @@ class CompactionVisibilityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['compaction_summary'], 'saved summary')
         self.assertEqual(result['current_message_id'], 'u')
         self.assertEqual(result['compaction_count'], 1)
+        self.assertEqual(result['context_turns'], 1)
+        self.assertEqual(result['context_messages'], 1)
+        self.assertEqual(result['context_first_message_id'], 'u')
+        self.assertEqual(result['retention_percentage'], 40)
 
     async def test_usage_threshold_matches_chat_model_global_precedence_and_cap(self):
         source = Path(__file__).resolve().parents[1] / 'open_webui/utils/context_compaction.py'

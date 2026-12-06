@@ -130,6 +130,7 @@
 	import QueuedMessageItem from './MessageInput/QueuedMessageItem.svelte';
 	import TaskList from './Messages/ResponseMessage/TaskList.svelte';
 	import StatusDetails from './StatusDetails.svelte';
+	import HistoryPreview from './MessageInput/HistoryPreview.svelte';
 	import { getChatContext } from '$lib/components/chat/context';
 	import { machineIdOf } from '$lib/utils/machines';
 
@@ -2173,6 +2174,16 @@
 									/>
 								{/each}
 							</div>
+						{/if}
+
+						{#if !isActive && !selectedModelIds.some((id) => id?.startsWith('agent:'))}
+							<HistoryPreview
+								{history}
+								usage={$statusContextUsage}
+								draft={prompt}
+								compactionEnabled={contextCompactionEnabled}
+								onDetails={() => (showStatusPanel = !showStatusPanel)}
+							/>
 						{/if}
 
 						{#if showStatusPanel}

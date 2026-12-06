@@ -281,6 +281,90 @@ export const estimateMessagesTokens = (messages: ContextMessage[]): number =>
 		return next;
 	}, 0);
 
+export type HistoryPreviewUsage = {
+	current_message_id?: string;
+	context_turns?: number;
+	context_messages?: number;
+	context_first_message_id?: string;
+	compaction_summary?: string;
+	estimated_tokens?: number;
+	tokens?: number;
+	threshold?: number | null;
+	retention_percentage?: number;
+};
+
+export const previewOutgoingHistory = (
+	history: ContextHistory,
+	usage: HistoryPreviewUsage | null,
+	draft: string,
+	compactionEnabled: boolean
+) => {
+	const branch: ContextMessage[] = [];
+	const visited = new Set<string>();
+	let id = history.currentId;
+	while (id && !visited.has(id)) {
+		const message = history.messages[id];
+		if (!message) break;
+		visited.add(id);
+		branch.push(message);
+		id = message.parentId ?? null;
+	}
+	branch.reverse();
+	const serverMatches = Boolean(
+		history.currentId && usage?.current_message_id === history.currentId
+	);
+	const active = compactionEnabled ? getActiveContext(branch) : { messages: branch, summary: '' };
+	let messages = active.messages;
+	let hasSummary = Boolean(active.summary);
+	if (compactionEnabled && serverMatches) hasSummary ||= Boolean(usage?.compaction_summary);
+	let complete = !id || Boolean(active.checkpointId);
+	if (compactionEnabled && serverMatches && usage?.context_first_message_id) {
+		const boundary = branch.findIndex((message) => message.id === usage.context_first_message_id);
+		if (boundary >= 0 && !active.summary) {
+			messages = branch.slice(boundary);
+			complete = true;
+		}
+		hasSummary ||= Boolean(usage.compaction_summary);
+	}
+	let turns = messages.filter((message) => message.role === 'user').length;
+	if (!complete && compactionEnabled && serverMatches && usage?.context_turns !== undefined) {
+		turns = usage.context_turns;
+	}
+	const threshold = Number(usage?.threshold);
+	const tokens = Number(usage?.estimated_tokens ?? usage?.tokens);
+	const willCompact =
+		compactionEnabled &&
+		threshold > 0 &&
+		Number.isFinite(tokens) &&
+		tokens + estimateMessagesTokens([{ role: 'user', content: draft }]) > threshold;
+	let predicted = false;
+	if (willCompact && complete) {
+		// Mirror the server's whole-turn boundary with the draft appended. The draft
+		// participates in the split but is never counted as historical conversation.
+		const candidates = [...messages, { role: 'user', content: draft }];
+		const retention = Math.min(50, Math.max(10, usage?.retention_percentage ?? 40));
+		const keep = Math.max(2, Math.floor((candidates.length * retention) / 100));
+		const boundaries = candidates
+			.flatMap((message, index) => (message.role === 'user' ? [index] : []))
+			.slice(1);
+		const target = Math.max(1, candidates.length - keep, boundaries[0] ?? 0);
+		const boundary = boundaries.filter((index) => index <= target).at(-1) ?? 0;
+		if (boundary > 0) {
+			turns = messages.slice(boundary).filter((message) => message.role === 'user').length;
+			hasSummary = true;
+			predicted = true;
+		}
+	}
+	return {
+		turns,
+		hasSummary,
+		willCompact,
+		predicted,
+		partial:
+			!complete && !(compactionEnabled && serverMatches && usage?.context_turns !== undefined)
+	};
+};
+
 // A turn is one user message and its assistant replies/tools. Ignore unfinished
 // turns and partial turns at a compaction boundary when learning the recent pace.
 export const estimateCompactionTurns = (

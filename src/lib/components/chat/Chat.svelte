@@ -448,6 +448,10 @@
 			compaction_summary?: string;
 			compaction_count?: number;
 			estimated_tokens?: number;
+			context_turns?: number;
+			context_messages?: number;
+			context_first_message_id?: string;
+			retention_percentage?: number;
 		} | null = null
 	) => {
 		if (!chatHistory?.currentId) {
@@ -476,6 +480,14 @@
 			threshold,
 			percent: threshold > 0 ? Math.max(0, Math.round((estimatedTokens / threshold) * 100)) : null,
 			source: 'estimated',
+			retention_percentage: serverUsage?.retention_percentage,
+			...(serverUsage?.current_message_id === chatHistory.currentId
+				? {
+						context_turns: serverUsage.context_turns,
+						context_messages: serverUsage.context_messages,
+						context_first_message_id: serverUsage.context_first_message_id
+					}
+				: {}),
 			...(messages.some((message) => message.id === serverUsage?.current_message_id)
 				? {
 						compaction_summary: serverUsage.compaction_summary,
