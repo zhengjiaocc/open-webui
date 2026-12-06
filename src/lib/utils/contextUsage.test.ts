@@ -3,6 +3,7 @@ import {
 	estimateContextTokens,
 	resolveCompactionThreshold,
 	previewOutgoingHistory,
+	getRequestHistorySnapshot,
 	estimateCompactionTurns,
 	estimateMessagesTokens,
 	estimateTokens,
@@ -14,6 +15,26 @@ import {
 const usage = (value?: Record<string, unknown>) => Number(value?.total_tokens ?? 0);
 
 describe('history carried by the next message', () => {
+	it('reads actual counts only from the selected response', () => {
+		const snapshot = {
+			history_turns: 3,
+			history_messages: 6,
+			current_messages: 1,
+			api_messages: 12,
+			api_format: 'chat',
+			roles: { user: 4 },
+			has_summary: true,
+			compacted: false,
+			request_index: 1,
+			prepared_at: 10
+		};
+		const messages = {
+			a: { role: 'assistant', meta: { request_context: snapshot } },
+			b: { role: 'assistant' }
+		};
+		expect(getRequestHistorySnapshot({ currentId: 'a', messages })).toEqual(snapshot);
+		expect(getRequestHistorySnapshot({ currentId: 'b', messages })).toBeNull();
+	});
 	const history = (turns: number) => {
 		const messages = Object.fromEntries(
 			Array.from({ length: turns * 2 }, (_, i) => [
@@ -32,6 +53,7 @@ describe('history carried by the next message', () => {
 	it('counts one user/reply as a turn and never counts the draft', () => {
 		expect(previewOutgoingHistory(history(10), null, 'new question', false)).toMatchObject({
 			turns: 10,
+			messageCount: 20,
 			hasSummary: false,
 			partial: false
 		});
@@ -45,6 +67,7 @@ describe('history carried by the next message', () => {
 		Object.assign(data.messages, { other: { role: 'user', content: 'another branch' } });
 		expect(previewOutgoingHistory(data, null, '', true)).toMatchObject({
 			turns: 5,
+			messageCount: 10,
 			hasSummary: true
 		});
 		expect(previewOutgoingHistory(data, null, '', false).turns).toBe(10);
@@ -55,6 +78,7 @@ describe('history carried by the next message', () => {
 		const usage = { estimated_tokens: 990, threshold: 1000, retention_percentage: 40 };
 		expect(previewOutgoingHistory(data, usage, 'x'.repeat(100), true)).toMatchObject({
 			turns: 4,
+			messageCount: 8,
 			hasSummary: true,
 			willCompact: true,
 			predicted: true
@@ -73,6 +97,7 @@ describe('history carried by the next message', () => {
 		};
 		expect(previewOutgoingHistory(data, usage, '', true)).toMatchObject({
 			turns: 20,
+			messageCount: 40,
 			hasSummary: true,
 			partial: false
 		});

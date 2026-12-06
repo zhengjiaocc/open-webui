@@ -96,6 +96,7 @@ from open_webui.utils.context_compaction import (
     compaction_error,
     split_messages,
 )
+from open_webui.utils.request_history import mark_history_turns
 from open_webui.utils.files import (
     convert_markdown_base64_images,
     get_file_url_from_base64,
@@ -2050,6 +2051,8 @@ def process_messages_with_output(
             for item in transcripts
             if isinstance(item, dict) and isinstance(item.get('transcript'), str) and item['transcript']
         ]
+        if '_open_webui_history_turn' in message:
+            speech = [{**item, '_open_webui_history_turn': message['_open_webui_history_turn']} for item in speech]
         if spoken:
             processed.extend(speech)
             continue
@@ -2062,6 +2065,11 @@ def process_messages_with_output(
                 flatten_tool_images=True,
             )
             if output_messages:
+                if '_open_webui_history_turn' in message:
+                    output_messages = [
+                        {**item, '_open_webui_history_turn': message['_open_webui_history_turn']}
+                        for item in output_messages
+                    ]
                 processed.extend(output_messages)
                 processed.extend(speech)
                 continue
@@ -2217,6 +2225,8 @@ async def process_chat_payload(request, form_data, user, metadata, model):
                                 if f.get('url')
                             ],
                         ]
+
+    mark_history_turns(form_data.get('messages', []), metadata)
 
     if regeneration_prompt:
         form_data['messages'].append({'role': 'user', 'content': regeneration_prompt})
@@ -6358,6 +6368,7 @@ async def streaming_chat_response_handler(response, ctx):
                             new_form_data = final_answer_payload(new_form_data)
                         new_form_data = normalize_messages_for_model(new_form_data)
 
+                        metadata['context_summary'] = context_summary
                         res = await generate_chat_completion(
                             request,
                             new_form_data,

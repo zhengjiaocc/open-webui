@@ -12,9 +12,30 @@ export type ContextMessage = {
 	usage?: Record<string, unknown>;
 	info?: { usage?: Record<string, unknown> };
 	meta?: {
+		request_context?: RequestHistorySnapshot;
 		contextCompactions?: { summary: string; compaction?: CompactionSnapshot }[];
 		[key: string]: unknown;
 	};
+};
+
+export type RequestHistorySnapshot = {
+	history_turns: number;
+	history_messages: number;
+	current_messages: number;
+	api_messages: number;
+	api_format: string;
+	roles: Record<string, number>;
+	has_summary: boolean;
+	compacted: boolean;
+	request_index: number;
+	prepared_at: number;
+};
+
+export const getRequestHistorySnapshot = (
+	history: ContextHistory
+): RequestHistorySnapshot | null => {
+	const message = history.currentId ? history.messages[history.currentId] : undefined;
+	return message?.role === 'assistant' ? (message.meta?.request_context ?? null) : null;
 };
 
 export type ContextHistory = {
@@ -327,8 +348,12 @@ export const previewOutgoingHistory = (
 		hasSummary ||= Boolean(usage.compaction_summary);
 	}
 	let turns = messages.filter((message) => message.role === 'user').length;
+	const countMessages = (items: ContextMessage[]) =>
+		items.filter((message) => message.role === 'user' || message.role === 'assistant').length;
+	let messageCount = countMessages(messages);
 	if (!complete && compactionEnabled && serverMatches && usage?.context_turns !== undefined) {
 		turns = usage.context_turns;
+		messageCount = usage.context_messages ?? messageCount;
 	}
 	const threshold = Number(usage?.threshold);
 	const tokens = Number(usage?.estimated_tokens ?? usage?.tokens);
@@ -351,12 +376,14 @@ export const previewOutgoingHistory = (
 		const boundary = boundaries.filter((index) => index <= target).at(-1) ?? 0;
 		if (boundary > 0) {
 			turns = messages.slice(boundary).filter((message) => message.role === 'user').length;
+			messageCount = countMessages(messages.slice(boundary));
 			hasSummary = true;
 			predicted = true;
 		}
 	}
 	return {
 		turns,
+		messageCount,
 		hasSummary,
 		willCompact,
 		predicted,

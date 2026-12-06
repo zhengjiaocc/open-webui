@@ -2176,16 +2176,6 @@
 							</div>
 						{/if}
 
-						{#if !isActive && !selectedModelIds.some((id) => id?.startsWith('agent:'))}
-							<HistoryPreview
-								{history}
-								usage={$statusContextUsage}
-								draft={prompt}
-								compactionEnabled={contextCompactionEnabled}
-								onDetails={() => (showStatusPanel = !showStatusPanel)}
-							/>
-						{/if}
-
 						{#if showStatusPanel}
 							<div class="mx-1 rounded-2xl bg-base-0 text-xs dark:bg-base-900">
 								<div class="flex items-center justify-between px-3 py-1.5">
@@ -2573,8 +2563,11 @@
 								</div>
 							</div>
 
-							<div class=" flex justify-between mt-0.5 mb-2 mx-0.5 max-w-full" dir="ltr">
-								<div class="ml-1 self-end flex items-center">
+							<div
+								class=" flex items-end justify-between gap-2 mt-0.5 mb-2 mx-0.5 max-w-full"
+								dir="ltr"
+							>
+								<div class="ml-1 self-end flex min-w-0 flex-1 items-center">
 									<InputMenu
 										bind:show={showInputMenu}
 										bind:tab={inputMenuTab}
@@ -2728,6 +2721,16 @@
 										class="flex self-center w-[0.0625rem] h-4 mx-1 bg-base-200/50 dark:bg-base-800/50 shrink-0"
 									></div>
 
+									{#if !selectedModelIds.some((id) => id?.startsWith('agent:'))}
+										<div class="ms-2 min-w-0 flex-1">
+											<HistoryPreview
+												{history}
+												usage={$statusContextUsage}
+												draft={prompt}
+												compactionEnabled={contextCompactionEnabled}
+											/>
+										</div>
+									{/if}
 									{#if hasChatVariables}
 										<Tooltip content={$i18n.t('Chat Variables')} placement="top">
 											<button

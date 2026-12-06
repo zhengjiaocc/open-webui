@@ -1187,6 +1187,10 @@ async def generate_chat_completion(
     prefix_id = api_config.get('prefix_id')
     payload['model'] = strip_provider_model_prefix(payload['model'], prefix_id)
 
+    from open_webui.utils.request_history import consume_history_origins, report_request_history
+
+    history_origins = consume_history_origins(payload)
+    await report_request_history(payload, metadata, history_origins, 'ollama')
     return await send_request(
         f'{url}/api/chat',
         payload=JSONCodec.dumps(payload),

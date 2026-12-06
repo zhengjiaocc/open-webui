@@ -311,6 +311,8 @@ def convert_chat_completions_messages_to_ollama(messages: list[dict]) -> list[di
     for message in messages:
         # New envelope, same speaker: carry the role across first.
         new_message = {'role': message['role']}
+        if '_open_webui_history_turn' in message:
+            new_message['_open_webui_history_turn'] = message['_open_webui_history_turn']
 
         # Preserve Ollama-native 'thinking' field (used by reasoning models,
         # may be injected by filter inlet functions).

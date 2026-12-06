@@ -1994,6 +1994,8 @@
 					} else {
 						message.statusHistory = [data];
 					}
+				} else if (type === 'chat:request_context') {
+					message.meta = { ...message.meta, request_context: data };
 				} else if (type === 'context_compaction') {
 					if (data?.checkpoint_message_id && history.messages[data.checkpoint_message_id]) {
 						history.messages[data.checkpoint_message_id].contextSummary = data.context_summary;

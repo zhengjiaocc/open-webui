@@ -48,6 +48,7 @@ from open_webui.utils.headers import bearer_auth_header, get_headers_and_cookies
 from open_webui.utils.json_codec import JSONCodec
 from open_webui.utils.misc import convert_logit_bias_input_to_json, get_provider_function, merge_tool_call_batches
 from open_webui.utils.model_ids import strip_provider_model_prefix
+from open_webui.utils.request_history import consume_history_origins, report_request_history
 from open_webui.utils.payload import (
     apply_model_params_to_body_openai,
     apply_system_prompt_to_body,
@@ -1542,6 +1543,8 @@ async def generate_chat_completion(
             'role': user.role,
         }
 
+    history_origins = consume_history_origins(payload)
+
     # Check if model is a reasoning model that needs special handling
     if is_openai_new_model(payload['model']):
         payload = openai_reasoning_model_handler(payload)
@@ -1633,6 +1636,7 @@ async def generate_chat_completion(
     if not is_streaming_request:
         payload.pop('stream_options', None)
 
+    await report_request_history(payload, metadata, history_origins, 'responses' if is_responses else 'chat')
     payload = JSONCodec.dumps(payload)
 
     r = None

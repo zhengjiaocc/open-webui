@@ -214,6 +214,9 @@ async def dispatch_chat_completion(
             return {**response, 'selected_model_id': selected_model_id, 'strategy': strategy}
 
     if model.get('pipe'):
+        from open_webui.utils.request_history import consume_history_origins
+
+        consume_history_origins(form_data)
         # Below does not require bypass_filter because this is the only route the uses this function and it is already bypassing the filter
         return await generate_function_chat_completion(request, form_data, user=user, models=models)
     if model.get('owned_by') == 'ollama':

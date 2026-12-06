@@ -2,49 +2,63 @@
 	import { getContext } from 'svelte';
 	import type { Writable } from 'svelte/store';
 	import type { i18n as I18n } from 'i18next';
+	import Tooltip from '$lib/components/common/Tooltip.svelte';
 	import {
 		previewOutgoingHistory,
+		getRequestHistorySnapshot,
 		type ContextHistory,
 		type HistoryPreviewUsage
 	} from '$lib/utils/contextUsage';
-
 	const i18n = getContext<Writable<I18n>>('i18n');
 	export let history: ContextHistory = { currentId: null, messages: {} };
 	export let usage: HistoryPreviewUsage | null = null;
 	export let draft = '';
 	export let compactionEnabled = false;
-	export let onDetails: () => void = () => {};
 	$: preview = previewOutgoingHistory(history, usage, draft, compactionEnabled);
+	$: snapshot = getRequestHistorySnapshot(history);
+	$: description = [
+		$i18n.t(
+			'X is the number of historical user and assistant messages; +1 is your current input. One question and one reply count as two messages.'
+		),
+		$i18n.t('System prompts, compaction summaries and tool items are counted separately.'),
+		preview.hasSummary
+			? $i18n.t('Includes a compaction summary in addition to these messages.')
+			: '',
+		preview.predicted ? $i18n.t('This estimate includes the expected automatic compaction.') : '',
+		preview.partial
+			? $i18n.t('Only loaded history is counted; the actual request may include more messages.')
+			: '',
+		preview.willCompact && !preview.predicted
+			? $i18n.t('Automatic compaction is expected; the final number may be smaller.')
+			: '',
+		snapshot
+			? $i18n.t(
+					'Last prepared request: {{messages}} historical messages, {{current}} current input, {{total}} API items; {{turns}} historical turns. Request {{request}}.',
+					{
+						messages: snapshot.history_messages,
+						current: snapshot.current_messages,
+						total: snapshot.api_messages,
+						turns: snapshot.history_turns,
+						request: snapshot.request_index
+					}
+				)
+			: '',
+		snapshot?.has_summary ? $i18n.t('The last request included a compaction summary.') : '',
+		snapshot?.compacted ? $i18n.t('Compaction occurred during the last reply.') : '',
+		snapshot?.api_format === 'responses'
+			? $i18n.t('Responses API input items exclude separate instructions.')
+			: ''
+	]
+		.filter(Boolean)
+		.join('\n');
 </script>
 
-<button
-	type="button"
-	class="mx-3 w-fit max-w-[calc(100%-1.5rem)] text-left text-xs leading-5 text-base-500 transition hover:text-base-700 dark:text-base-400 dark:hover:text-base-200"
-	on:click={onDetails}
-	aria-label={$i18n.t('Outgoing conversation history')}
->
-	<span data-testid="history-preview">
-		{#if preview.partial}
-			{$i18n.t('Next message: at least {{turns}} historical turns loaded.', {
-				turns: preview.turns
-			})}
-		{:else if preview.willCompact && !preview.predicted}
-			{$i18n.t('Next message: {{turns}} historical turns before automatic compaction.', {
-				turns: preview.turns
-			})}
-		{:else}
-			{$i18n.t('Next message: about {{turns}} historical turns.', { turns: preview.turns })}
-		{/if}
-		{#if preview.hasSummary}
-			<span>{$i18n.t('Plus the current compaction summary.')}</span>
-		{/if}
-		{#if preview.predicted}
-			<span>{$i18n.t('Estimated after automatic compaction.')}</span>
-		{/if}
-	</span>
-	<span class="sr-only"
-		>{$i18n.t(
-			'One turn is one user message and its replies. Excludes the message being composed. Click to view context status.'
-		)}</span
+<Tooltip content={description} className="flex min-w-0 max-w-full" tippyOptions={{ maxWidth: 360 }}>
+	<span
+		data-testid="history-preview"
+		class="min-w-0 truncate whitespace-nowrap text-[0.6875rem] leading-5 text-base-400 dark:text-base-500 cursor-default"
+		aria-label={$i18n.t('Outgoing conversation history')}
 	>
-</button>
+		{$i18n.t('Estimated history: {{messages}}+1 messages', { messages: preview.messageCount })}
+	</span>
+</Tooltip>
