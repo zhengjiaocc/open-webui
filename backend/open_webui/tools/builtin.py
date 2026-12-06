@@ -15,7 +15,6 @@ from urllib.parse import unquote
 
 from fastapi import HTTPException, Request
 
-from open_webui.utils.machines import automation_machine_of, is_machine_ref, machine_id_of, strip_machine_prefix
 from open_webui.env import (
     KNOWLEDGE_GREP_MAX_MATCHES,
     VIEW_FILE_DEFAULT_MAX_CHARS,
@@ -40,9 +39,6 @@ from open_webui.routers.images import (
     image_edits,
     image_generations,
 )
-from open_webui.routers.videos import CreateVideoForm, video_generations
-from open_webui.utils.images.connections import get_requested_image_model
-from open_webui.utils.videos.connections import get_requested_video_model
 from open_webui.routers.memories import (
     AddMemoryForm,
     ListMemoryPathsForm,
@@ -68,17 +64,28 @@ from open_webui.routers.memories import (
     update_memories as _update_memories,
 )
 from open_webui.routers.retrieval import search_web as _search_web
+from open_webui.routers.videos import CreateVideoForm, video_generations
 from open_webui.socket.main import close_changed_note_documents, sio
-from open_webui.tools.visualizations import render_visualization  # noqa: F401 — re-exported
 from open_webui.tools.knowledge_fs import kb_exec  # noqa: F401 — re-exported
+from open_webui.tools.visualizations import render_visualization  # noqa: F401 — re-exported
 from open_webui.utils.access_control.files import has_access_to_note_files
 from open_webui.utils.access_control.notes import has_note_access
 from open_webui.utils.chat_id import is_saved_chat_id
+from open_webui.utils.images.connections import get_requested_image_model
+from open_webui.utils.images.download_links import create_image_download_link
 from open_webui.utils.json_codec import JSONCodec
+from open_webui.utils.machines import (
+    automation_machine_of,
+    get_machine_file,
+    is_machine_ref,
+    machine_id_of,
+    strip_machine_prefix,
+    upload_files_to_machine,
+)
 from open_webui.utils.notifications import notify_target
 from open_webui.utils.sanitize import sanitize_code
 from open_webui.utils.skill_files import SkillFile, SkillFileOperation, skill_content_page, skill_overview
-from open_webui.utils.machines import get_machine_file, upload_files_to_machine
+from open_webui.utils.videos.connections import get_requested_video_model
 
 log = logging.getLogger(__name__)
 
@@ -355,6 +362,43 @@ async def fetch_url(
 # Image generation tools
 
 
+async def get_image_download_url(
+    file_id: str,
+    __request__: Request = None,
+    __user__: dict = None,
+) -> str:
+    """Get or renew a one-hour public download link for an accessible WebUI image.
+
+    Use for previously generated images when their download_url is absent or expired.
+    Pass download_url to external tools such as an image host; internal /api/v1/files URLs require login.
+
+    :param file_id: File ID, or the internal /api/v1/files/<id>/content path from a generated image.
+    """
+    from open_webui.models.files import Files
+    from open_webui.utils.access_control.files import has_access_to_file
+
+    if __request__ is None or not __user__:
+        return JSONCodec.dumps({'error': 'Request context not available'})
+    if file_id.startswith('/api/v1/files/') and file_id.endswith('/content'):
+        file_id = file_id[len('/api/v1/files/') : -len('/content')]
+    file = await Files.get_file_by_id(file_id)
+    if (
+        not file
+        or (file.meta or {}).get('content_type')
+        not in {'image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif', 'image/bmp'}
+        or not file.path
+        or not (
+            file.user_id == __user__['id']
+            or __user__.get('role') == 'admin'
+            or await has_access_to_file(file_id, 'read', UserModel(**__user__))
+        )
+    ):
+        return JSONCodec.dumps({'error': 'Image not found or access denied'})
+    return JSONCodec.dumps(
+        {'id': file_id, **await create_image_download_link(__request__, file_id, file.user_id)}, ensure_ascii=False
+    )
+
+
 async def generate_image(
     prompt: str,
     size: Optional[str] = None,
@@ -372,7 +416,8 @@ async def generate_image(
     :param prompt: A detailed description of the image to generate
     :param size: Optional output size in WIDTHxHEIGHT pixels (e.g. "1536x1024"), supported by the configured image model.
         Omit to use the configured default.
-    :return: Image URLs and, when a terminal is selected, machine_path for display_file or further processing.
+    :return: Image URLs, a download_url accessible without login for one hour for external tools such as image hosting,
+        download_url_expires_at (Unix seconds), and optional machine_path. The url field is internal and requires login.
     """
     if __request__ is None:
         return JSONCodec.dumps({'error': 'Request context not available'})
@@ -422,7 +467,8 @@ async def generate_image(
                     'status': 'success',
                     'message': (
                         'The image is already visible in chat. Use machine_path with machine tools or '
-                        'display_file when available to continue the requested task.'
+                        'display_file when available to continue the requested task. For external tools, use '
+                        'images[].download_url, not the internal url. Download links expire after one hour.'
                     ),
                     'images': images,
                 },
@@ -455,7 +501,8 @@ async def edit_image(
     :param image_urls: Source image URLs or absolute file paths to modify or use as composition inputs
     :param size: Optional output size in WIDTHxHEIGHT pixels (e.g. "1536x1024"), supported by the configured image model.
         Omit to use the configured default.
-    :return: Image URLs and, when a terminal is selected, machine_path for display_file or further processing.
+    :return: Image URLs, a download_url accessible without login for one hour for external tools such as image hosting,
+        download_url_expires_at (Unix seconds), and optional machine_path. The url field is internal and requires login.
     """
     if __request__ is None:
         return JSONCodec.dumps({'error': 'Request context not available'})
@@ -513,7 +560,8 @@ async def edit_image(
                     'status': 'success',
                     'message': (
                         'The edited image is already visible in chat. Use machine_path with machine tools or '
-                        'display_file when available to continue the requested task.'
+                        'display_file when available to continue the requested task. For external tools, use '
+                        'images[].download_url, not the internal url. Download links expire after one hour.'
                     ),
                     'images': images,
                 },
@@ -4556,9 +4604,9 @@ async def update_automation(
         from open_webui.models.automations import (
             AutomationData,
             AutomationForm,
+            AutomationMachineConfig,
             Automations,
             AutomationTarget,
-            AutomationMachineConfig,
             AutomationWebhook,
         )
         from open_webui.models.users import Users

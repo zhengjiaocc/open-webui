@@ -52,6 +52,7 @@ from open_webui.routers.knowledge import check_knowledge_upload_limits
 from open_webui.routers.retrieval import ProcessFileForm, index_file, process_file
 from open_webui.storage.provider import Storage
 from open_webui.utils.auth import get_admin_user, get_verified_user
+from open_webui.utils.images.download_links import verify_image_download
 from open_webui.utils.misc import strict_match_mime_type
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -838,6 +839,36 @@ async def update_file_data_content_by_id(
 
 
 # Get File Content By Id
+
+
+@router.get('/{id}/download/image', name='download_image_with_signature')
+async def download_image_with_signature(
+    id: str,
+    expires: int,
+    signature: str,
+    db: AsyncSession = Depends(get_async_session),
+):
+    file = await Files.get_file_by_id(id, db=db)
+    if (
+        not file
+        or not verify_image_download(id, file.user_id, expires, signature)
+        or (file.meta or {}).get('content_type')
+        not in {'image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif', 'image/bmp'}
+        or not file.path
+    ):
+        raise HTTPException(status_code=404, detail='Image download link is invalid or expired.')
+    file_path = Path(await asyncio.to_thread(Storage.get_file, file.path))
+    if not file_path.is_file():
+        raise HTTPException(status_code=404, detail='Original image is unavailable.')
+    return FileResponse(
+        file_path,
+        media_type=file.meta['content_type'],
+        headers={
+            'Cache-Control': 'private, no-store',
+            'Referrer-Policy': 'no-referrer',
+            'X-Content-Type-Options': 'nosniff',
+        },
+    )
 
 
 @router.get('/{id}/content')

@@ -55,6 +55,7 @@ from open_webui.utils.images.connections import (
     normalize_image_connection,
     resolve_image_model,
 )
+from open_webui.utils.images.download_links import create_image_download_link
 from open_webui.utils.json_codec import JSONCodec
 from open_webui.utils.session_pool import get_session
 from PIL import Image, ImageOps
@@ -538,6 +539,7 @@ async def upload_image(request, image_data, content_type, metadata, user, db=Non
         'url': url,
         'name': (file_item.meta or {}).get('name') or file_item.filename,
         'content_type': (file_item.meta or {}).get('content_type'),
+        **await create_image_download_link(request, file_item.id, user.id),
     }
 
 

@@ -65,6 +65,7 @@ from open_webui.tools.builtin import (
     generate_image,
     generate_video,
     get_current_timestamp,
+    get_image_download_url,
     grep_chat_files,
     grep_knowledge_files,
     kb_exec,
@@ -883,6 +884,14 @@ async def get_builtin_tools(
 
     # Add image generation/edit tools if builtin category enabled,
     # globally enabled, and allowed by model capability.
+    if (
+        is_builtin_tool_enabled('image_generation')
+        and (config.get('image_generation.enable') or config.get('images.edit.enable'))
+        and get_model_capability('image_generation')
+        and features.get('image_generation')
+        and await has_user_permission('image_generation')
+    ):
+        builtin_functions.append(get_image_download_url)
     if (
         is_builtin_tool_enabled('image_generation')
         and config.get('image_generation.enable')
