@@ -13,6 +13,7 @@ from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 from open_webui.models.chats import Chats
 from open_webui.models.config import Config
+from open_webui.models.models import Models
 from open_webui.utils.chat_id import is_saved_chat_id
 from open_webui.utils.json_codec import JSONCodec
 from open_webui.utils.misc import (
@@ -383,13 +384,21 @@ async def get_chat_context_usage(chat: Any, model_id: str | None = None) -> dict
     messages = get_message_list(messages_map or history.get('messages') or {}, current_id)
 
     params = ((chat.chat or {}).get('params') or {}).copy()
-    if model_id:
-        params['model'] = model_id
+    if params.get('compact_token_threshold') is None:
+        selected_models = chat_data.get('models') or []
+        selected_model = model_id or next((value for value in selected_models if value), None)
+        model_info = await Models.get_model_by_id(selected_model) if selected_model else None
+        model_params = model_info.params.model_dump() if model_info and model_info.params else {}
+        defaults = await Config.get('models.default_params', {}) or {}
+        params['compact_token_threshold'] = model_params.get('compact_token_threshold')
+        if params['compact_token_threshold'] is None:
+            params['compact_token_threshold'] = defaults.get('compact_token_threshold')
     threshold = _resolve_token_threshold(config['token_threshold'], config['token_cap'], {'params': params})
     compaction_count = len(_compaction_history(messages))
     messages, summary = _apply_latest_summary_checkpoint(messages)
     return {
         **_build_context_usage(_estimate_request_tokens(messages, '', summary), threshold),
+        'token_cap': config['token_cap'],
         'compaction_summary': summary,
         'current_message_id': current_id,
         'compaction_count': compaction_count,

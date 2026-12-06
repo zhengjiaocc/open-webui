@@ -22,6 +22,22 @@ export type ContextHistory = {
 	messages: Record<string, ContextMessage & { parentId?: string | null }>;
 };
 
+export const resolveCompactionThreshold = (
+	chatThreshold: unknown,
+	modelThreshold: unknown,
+	globalThreshold: unknown,
+	tokenCap: unknown
+): number | null => {
+	const positive = (value: unknown) => {
+		const parsed = Number(value);
+		return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : null;
+	};
+	const threshold =
+		positive(chatThreshold) ?? positive(modelThreshold) ?? positive(globalThreshold);
+	const cap = positive(tokenCap);
+	return threshold === null ? null : cap === null ? threshold : Math.min(threshold, cap);
+};
+
 type CompactionItem = {
 	type?: string;
 	status?: string;

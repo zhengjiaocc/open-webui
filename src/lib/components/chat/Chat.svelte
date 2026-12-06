@@ -3,7 +3,11 @@
 	import { resolveToolApprovalMode } from '$lib/utils/toolPermissions';
 	import type { AppLayoutContext, MachineContext } from '$lib/types';
 	import { setChatContext } from './context';
-	import { estimateContextTokens, captureUsageCheckpoint } from '$lib/utils/contextUsage';
+	import {
+		estimateContextTokens,
+		captureUsageCheckpoint,
+		resolveCompactionThreshold
+	} from '$lib/utils/contextUsage';
 	import { getCompactionFailure, compactionFailureMessage } from '$lib/utils/compactionError';
 	import { v4 as uuidv4 } from 'uuid';
 	import { toast } from 'svelte-sonner';
@@ -422,13 +426,17 @@
 	const getContextThreshold = (
 		modelId: string | undefined,
 		models: Model[],
-		params: { compact_token_threshold?: unknown }
+		params: { compact_token_threshold?: unknown },
+		globalThreshold: unknown,
+		tokenCap: unknown
 	) => {
 		const model = models.find((item) => item.id === modelId);
-		const threshold = Number(
-			model?.info?.params?.compact_token_threshold ?? params?.compact_token_threshold
+		return resolveCompactionThreshold(
+			params?.compact_token_threshold,
+			model?.info?.params?.compact_token_threshold,
+			globalThreshold,
+			tokenCap
 		);
-		return Number.isFinite(threshold) && threshold > 0 ? threshold : null;
 	};
 
 	const getContextUsage = (
@@ -482,7 +490,9 @@
 		? (getContextThreshold(
 				atSelectedModel?.id ?? selectedModels.find((id) => id),
 				$models ?? [],
-				params
+				params,
+				serverContextUsage?.threshold,
+				serverContextUsage?.token_cap
 			) ??
 			serverContextUsage?.threshold ??
 			null)

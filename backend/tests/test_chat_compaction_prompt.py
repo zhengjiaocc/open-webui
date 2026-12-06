@@ -115,6 +115,48 @@ class ChatCompactionPromptTests(unittest.IsolatedAsyncioTestCase):
                 self.ns['_resolve_prompt_template']('GLOBAL', {'compact_prompt_template': template}), template
             )
 
+    def test_generation_threshold_prefers_request_then_saved_chat_then_model(self):
+        source = ast.parse((ROOT / 'main.py').read_text(encoding='utf-8'))
+        function = next(
+            node for node in source.body if isinstance(node, ast.AsyncFunctionDef) and node.name == 'chat_completion'
+        )
+        block = next(node for node in function.body if isinstance(node, ast.Try))
+        assignments = [
+            node
+            for node in block.body
+            if (
+                isinstance(node, ast.Assign)
+                and any(
+                    isinstance(target, ast.Name) and target.id == 'compact_token_threshold' for target in node.targets
+                )
+            )
+            or (
+                isinstance(node, ast.If)
+                and any(
+                    isinstance(child, ast.Assign)
+                    and any(
+                        isinstance(target, ast.Name) and target.id == 'compact_token_threshold'
+                        for target in child.targets
+                    )
+                    for child in ast.walk(node)
+                )
+            )
+        ]
+        code = compile(ast.fix_missing_locations(ast.Module(body=assignments, type_ignores=[])), 'main.py', 'exec')
+        for request, saved, expected in [
+            ({'compact_token_threshold': 300000}, 250000, 300000),
+            ({}, 300000, 300000),
+            ({}, None, 200000),
+        ]:
+            ns = {
+                'form_data': {'params': {'compact_token_threshold': 200000, **request}},
+                'request_params': request,
+                'model_info_params': {'compact_token_threshold': 200000},
+                'existing_chat': SimpleNamespace(chat={'params': {'compact_token_threshold': saved}}),
+            }
+            exec(code, ns)
+            self.assertEqual(ns['compact_token_threshold'], expected)
+
     def test_request_preserves_saved_compaction_settings_and_explicit_resets(self):
         source = ast.parse((ROOT / 'main.py').read_text(encoding='utf-8'))
         function = next(

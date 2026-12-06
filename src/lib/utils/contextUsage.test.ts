@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
 	estimateContextTokens,
+	resolveCompactionThreshold,
 	estimateCompactionTurns,
 	estimateMessagesTokens,
 	estimateTokens,
@@ -10,6 +11,17 @@ import {
 } from './contextUsage';
 
 const usage = (value?: Record<string, unknown>) => Number(value?.total_tokens ?? 0);
+
+describe('compaction threshold precedence', () => {
+	it('prefers the chat override and respects the administrator cap', () => {
+		expect(resolveCompactionThreshold(300000, 200000, 300000, 400000)).toBe(300000);
+		expect(resolveCompactionThreshold(null, 200000, 300000, 400000)).toBe(200000);
+		expect(resolveCompactionThreshold(null, null, 300000, 400000)).toBe(300000);
+		expect(resolveCompactionThreshold(500000, 200000, 300000, 400000)).toBe(400000);
+		expect(resolveCompactionThreshold('300000', 200000, 300000, undefined)).toBe(300000);
+		expect(resolveCompactionThreshold(0, NaN, undefined, 400000)).toBeNull();
+	});
+});
 const round = (id: string) => [
 	{ type: 'reasoning', content: [{ text: `thought ${id}` }] },
 	{ type: 'function_call', call_id: id, name: 'lookup', arguments: '{}' },

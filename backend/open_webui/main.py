@@ -1262,9 +1262,6 @@ async def chat_completion(
         if model_info_params.get('reasoning_tags') is not None:
             reasoning_tags = model_info_params.get('reasoning_tags')
 
-        if model_info_params.get('compact_token_threshold') is not None:
-            compact_token_threshold = model_info_params.get('compact_token_threshold')
-
         # parent_id signals intent:
         #   null   → new chat (root message, no parent)
         #   value  → follow-up (user message's parentId = prev assistant)
@@ -1295,6 +1292,11 @@ async def chat_completion(
         chat_id = form_data.pop('chat_id', None) or ''
         chat_variables = form_data.pop('chat_variables', None)
         existing_chat = await Chats.get_chat_by_id(chat_id) if is_saved_chat_id(chat_id) else None
+        # Request/chat overrides win over the model defaults merged above.
+        if 'compact_token_threshold' not in request_params and existing_chat:
+            saved_threshold = ((existing_chat.chat or {}).get('params') or {}).get('compact_token_threshold')
+            if saved_threshold is not None:
+                compact_token_threshold = saved_threshold
         compact_prompt_template = request_params.get(
             'compact_prompt_template',
             ((existing_chat.chat or {}).get('params') or {}).get('compact_prompt_template') if existing_chat else None,

@@ -121,6 +121,7 @@ class CompactionVisibilityTests(unittest.IsolatedAsyncioTestCase):
         ns = {
             **self.ns,
             '_load_config': AsyncMock(return_value={'enable': True, 'token_threshold': 80000, 'token_cap': 80000}),
+            'Config': SimpleNamespace(get=AsyncMock(return_value={})),
             'Chats': SimpleNamespace(get_messages_map_by_chat_id=AsyncMock(return_value={})),
             'get_message_list': lambda mapping, current: messages,
             '_resolve_token_threshold': lambda *args: 80000,
@@ -132,6 +133,43 @@ class CompactionVisibilityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['compaction_summary'], 'saved summary')
         self.assertEqual(result['current_message_id'], 'u')
         self.assertEqual(result['compaction_count'], 1)
+
+    async def test_usage_threshold_matches_chat_model_global_precedence_and_cap(self):
+        source = Path(__file__).resolve().parents[1] / 'open_webui/utils/context_compaction.py'
+        names = {'get_chat_context_usage', '_resolve_token_threshold', '_parse_positive_int'}
+        nodes = [
+            node
+            for node in ast.parse(source.read_text(encoding='utf-8')).body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in names
+        ]
+        ns = {
+            **self.ns,
+            '_load_config': AsyncMock(return_value={'enable': True, 'token_threshold': 300000, 'token_cap': 400000}),
+            'Config': SimpleNamespace(get=AsyncMock(return_value={})),
+            'Models': SimpleNamespace(
+                get_model_by_id=AsyncMock(
+                    return_value=SimpleNamespace(
+                        params=SimpleNamespace(model_dump=lambda: {'compact_token_threshold': 200000})
+                    )
+                )
+            ),
+            'Chats': SimpleNamespace(get_messages_map_by_chat_id=AsyncMock(return_value={})),
+            'get_message_list': lambda *args: [],
+            '_build_context_usage': lambda tokens, threshold: {'threshold': threshold},
+        }
+        exec(compile(ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[])), str(source), 'exec'), ns)
+        for chat_threshold, expected in [(300000, 300000), (None, 200000), (500000, 400000)]:
+            chat = SimpleNamespace(
+                id='synthetic',
+                current_message_id=None,
+                chat={'models': ['plus'], 'params': {'compact_token_threshold': chat_threshold}},
+            )
+            result = await ns['get_chat_context_usage'](chat)
+            self.assertEqual(result['threshold'], expected)
+            self.assertEqual(result['token_cap'], 400000)
+        ns['Models'].get_model_by_id.return_value = None
+        result = await ns['get_chat_context_usage'](SimpleNamespace(id='synthetic', chat={}, current_message_id=None))
+        self.assertEqual(result['threshold'], 300000)
 
     def test_counts_all_saved_checkpoints_and_tool_loops_without_counting_display_duplicates(self):
         messages = [
