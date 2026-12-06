@@ -10,7 +10,6 @@
 	import Textarea from '$lib/components/common/Textarea.svelte';
 	import Spinner from '$lib/components/common/Spinner.svelte';
 	import SettingsSelect from '$lib/components/common/SettingsSelect.svelte';
-	import SettingsModelSelect from './SettingsModelSelect.svelte';
 	import SensitiveInput from '$lib/components/common/SensitiveInput.svelte';
 	import ExperimentalBadge from '$lib/components/common/ExperimentalBadge.svelte';
 	import AdvancedParams from '$lib/components/chat/Settings/Advanced/AdvancedParams.svelte';
@@ -274,7 +273,24 @@
 	let baseModels: any[] = [];
 
 	let models: any[] | null = null;
-	$: modelOptions = models ?? [];
+	const modelTagNames = (model: {
+		tags?: (string | { name: string })[];
+		info?: { meta?: { tags?: (string | { name: string })[] } };
+		meta?: { tags?: (string | { name: string })[] };
+	}) =>
+		Array.from(
+			new Set(
+				[...(model.tags ?? []), ...(model.info?.meta?.tags ?? []), ...(model.meta?.tags ?? [])]
+					.map((tag) => (typeof tag === 'string' ? tag : tag?.name))
+					.filter((tag): tag is string => typeof tag === 'string' && Boolean(tag.trim()))
+			)
+		);
+	$: modelOptions = (models ?? []).map((model) => ({
+		...model,
+		selectionLabel: [model.name || model.id, ...modelTagNames(model).map((tag) => `[${tag}]`)].join(
+			' '
+		)
+	}));
 	const normalizeModelSelection = (modelId: string | null | undefined) => {
 		if (!modelId) {
 			return '';
@@ -379,32 +395,48 @@
 							label={$i18n.t('settings.admin.interface.localTaskModel.label')}
 							forId="task-model"
 						>
-							<SettingsModelSelect
+							<SettingsSelect
 								id="task-model"
 								bind:value={taskConfig.TASK_MODEL}
-								models={modelOptions}
-								ariaLabel={$i18n.t('settings.admin.interface.localTaskModel.label')}
-								onChange={() => {
+								className="w-full"
+								placeholder={$i18n.t('Select a model')}
+								on:change={() => {
 									taskConfig.TASK_MODEL = normalizeModelSelection(taskConfig.TASK_MODEL);
 								}}
-							/>
+							>
+								<option value="" selected>{$i18n.t('Current Model')}</option>
+								{#each modelOptions as model}
+									<option value={model.id} class="bg-base-100 dark:bg-base-700">
+										{model.selectionLabel}
+										{model?.connection_type === 'local' ? `(${$i18n.t('Local')})` : ''}
+									</option>
+								{/each}
+							</SettingsSelect>
 						</AdminSettingField>
 
 						<AdminSettingField
 							label={$i18n.t('settings.admin.interface.externalTaskModel.label')}
 							forId="task-model-external"
 						>
-							<SettingsModelSelect
+							<SettingsSelect
 								id="task-model-external"
 								bind:value={taskConfig.TASK_MODEL_EXTERNAL}
-								models={modelOptions}
-								ariaLabel={$i18n.t('settings.admin.interface.externalTaskModel.label')}
-								onChange={() => {
+								className="w-full"
+								placeholder={$i18n.t('Select a model')}
+								on:change={() => {
 									taskConfig.TASK_MODEL_EXTERNAL = normalizeModelSelection(
 										taskConfig.TASK_MODEL_EXTERNAL
 									);
 								}}
-							/>
+							>
+								<option value="" selected>{$i18n.t('Current Model')}</option>
+								{#each modelOptions as model}
+									<option value={model.id} class="bg-base-100 dark:bg-base-700">
+										{model.selectionLabel}
+										{model?.connection_type === 'local' ? `(${$i18n.t('Local')})` : ''}
+									</option>
+								{/each}
+							</SettingsSelect>
 						</AdminSettingField>
 					</div>
 
@@ -452,17 +484,25 @@
 						description={$i18n.t('settings.admin.interface.contextCompactionModel.description')}
 						forId="context-compaction-model"
 					>
-						<SettingsModelSelect
+						<SettingsSelect
 							id="context-compaction-model"
 							bind:value={chatConfig.CONTEXT_COMPACTION_MODEL}
-							models={modelOptions}
-							ariaLabel={$i18n.t('settings.admin.interface.contextCompactionModel.label')}
-							onChange={() => {
+							className="w-full"
+							placeholder={$i18n.t('Select a model')}
+							on:change={() => {
 								chatConfig.CONTEXT_COMPACTION_MODEL = normalizeModelSelection(
 									chatConfig.CONTEXT_COMPACTION_MODEL
 								);
 							}}
-						/>
+						>
+							<option value="" selected>{$i18n.t('Current Model')}</option>
+							{#each modelOptions as model}
+								<option value={model.id} class="bg-base-100 dark:bg-base-700">
+									{model.selectionLabel}
+									{model?.connection_type === 'local' ? `(${$i18n.t('Local')})` : ''}
+								</option>
+							{/each}
+						</SettingsSelect>
 					</AdminSettingField>
 
 					<AdminSettingField
