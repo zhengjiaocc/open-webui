@@ -14,7 +14,7 @@
 </script>
 
 {#if hasThreshold}
-	<Tooltip content={description} className="flex min-w-4 flex-1 items-center self-stretch">
+	<Tooltip content={description} className="flex min-w-0 w-full items-center h-1.5">
 		<div
 			role="progressbar"
 			aria-label={$i18n.t('Context')}

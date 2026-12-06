@@ -2565,7 +2565,7 @@
 							</div>
 
 							<div
-								class=" flex items-end justify-between gap-2 mt-0.5 mb-2 mx-0.5 max-w-full"
+								class="grid grid-cols-[minmax(0,1fr)_minmax(0,max-content)_auto_auto] items-end gap-x-2 mt-0.5 mb-2 mx-0.5 max-w-full"
 								dir="ltr"
 							>
 								<div class="ml-1 self-end flex min-w-0 flex-1 items-center">
@@ -2723,14 +2723,13 @@
 									></div>
 
 									{#if !selectedModelIds.some((id) => id?.startsWith('agent:'))}
-										<div class="ms-2 min-w-0 flex-1 flex items-center gap-3">
+										<div class="ms-2 min-w-0 flex-1">
 											<HistoryPreview
 												{history}
 												usage={$statusContextUsage}
 												draft={prompt}
 												compactionEnabled={contextCompactionEnabled}
 											/>
-											<ContextProgress usage={$statusContextUsage} />
 										</div>
 									{/if}
 									{#if hasChatVariables}
@@ -3005,21 +3004,21 @@
 									</div>
 								</div>
 
-								<div class="self-end flex space-x-1 mr-1 min-w-0 gap-[0.03125rem]">
+								<div class="flex min-w-0 max-w-[10rem] items-center sm:max-w-[13rem]">
 									{#if $models !== null}
-										<div class="flex min-w-0 max-w-[10rem] items-center sm:max-w-[13rem]">
-											<ModelSelector
-												bind:this={modelSelector}
-												multipleEnabled={multipleModels}
-												bind:selectedModels
-												{onModelSelect}
-												showSetDefault={!history?.currentId}
-												placement="auto"
-												align="end"
-												triggerClassName="items-center gap-1.5 rounded-lg pl-2 pr-1.5 py-1 text-[0.8125rem] font-normal text-base-600 transition-colors duration-100 hover:bg-base-50/40 hover:text-base-700 dark:text-base-300 dark:hover:bg-base-800/40 dark:hover:text-base-200"
-											/>
-										</div>
+										<ModelSelector
+											bind:this={modelSelector}
+											multipleEnabled={multipleModels}
+											bind:selectedModels
+											{onModelSelect}
+											showSetDefault={!history?.currentId}
+											placement="auto"
+											align="end"
+											triggerClassName="items-center gap-1.5 rounded-lg pl-2 pr-1.5 py-1 text-[0.8125rem] font-normal text-base-600 transition-colors duration-100 hover:bg-base-50/40 hover:text-base-700 dark:text-base-300 dark:hover:bg-base-800/40 dark:hover:text-base-200"
+										/>
 									{/if}
+								</div>
+								<div class="self-end flex space-x-1 mr-1 min-w-0 gap-[0.03125rem]">
 									<ModelControls
 										selectedModels={selectedModelIds}
 										bind:chatFiles
@@ -3202,6 +3201,11 @@
 										{/if}
 									{/if}
 								</div>
+								{#if !selectedModelIds.some((id) => id?.startsWith('agent:'))}
+									<div class="col-span-3 ms-[3.1875rem] min-w-0">
+										<ContextProgress usage={$statusContextUsage} />
+									</div>
+								{/if}
 							</div>
 						</div>
 
