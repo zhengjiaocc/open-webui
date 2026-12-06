@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
 	estimateContextTokens,
+	estimateCompactionTurns,
 	estimateMessagesTokens,
 	estimateTokens,
 	getActiveContext,
@@ -155,5 +156,70 @@ describe('compaction visibility and active context', () => {
 			status: 'failed',
 			summary: 'saved'
 		});
+	});
+});
+
+describe('turn forecast for automatic compaction', () => {
+	const turn = (size = 400) => [
+		{ role: 'user', content: 'u'.repeat(size) },
+		{ role: 'assistant', content: 'a'.repeat(size), done: true }
+	];
+	it('estimates additional turns and the turn number from recent completed exchanges', () => {
+		const messages = Array.from({ length: 10 }, () => turn()).flat();
+		expect(estimateCompactionTurns(messages, 5000, 7080)).toMatchObject({
+			remainingTokens: 2080,
+			remainingTurns: 10,
+			currentTurn: 10,
+			targetTurn: 20,
+			sampleTurns: 8,
+			averageTokens: 208
+		});
+	});
+	it('requires three samples, ignores partial turns, and reports a reached threshold immediately', () => {
+		const messages = [
+			...turn(),
+			...turn(),
+			{ role: 'user', content: 'pending' },
+			{ role: 'assistant', content: 'streaming', done: false }
+		];
+		expect(estimateCompactionTurns(messages, 100, 1000)?.remainingTurns).toBeNull();
+		expect(estimateCompactionTurns(messages, 1000, 1000)?.remainingTurns).toBe(0);
+		expect(estimateCompactionTurns(messages, 1200, 1000)?.remainingTokens).toBe(0);
+	});
+	it('uses the latest eight exchanges instead of an old, much smaller pace', () => {
+		const old = Array.from({ length: 20 }, () => turn(4)).flat();
+		const recent = Array.from({ length: 8 }, () => turn(400)).flat();
+		expect(estimateCompactionTurns([...old, ...recent], 5000, 7080)?.remainingTurns).toBe(10);
+	});
+	it('counts tool results and excludes compaction boundaries from the sampled pace', () => {
+		const messages = [
+			{ role: 'assistant', content: 'orphan' },
+			{ role: 'user', content: 'checkpoint', contextSummary: 's'.repeat(10000) },
+			{ role: 'assistant', content: 'reply', done: true },
+			...Array.from({ length: 3 }, () => [
+				{ role: 'user', content: 'u' },
+				{
+					role: 'assistant',
+					done: true,
+					output: [{ type: 'function_call_output', output: 'x'.repeat(4000) }]
+				}
+			]).flat()
+		];
+		const before = JSON.stringify(messages);
+		const estimate = estimateCompactionTurns(messages, 5000, 7000)!;
+		expect(estimate.currentTurn).toBe(4);
+		expect(estimate.sampleTurns).toBe(3);
+		expect(estimate.averageTokens).toBeGreaterThan(1000);
+		expect(estimate.remainingTurns).toBe(2);
+		expect(JSON.stringify(messages)).toBe(before);
+	});
+	it('returns no forecast without an enabled, valid threshold and usage', () => {
+		for (const [tokens, threshold] of [
+			[0, 0],
+			[NaN, 1000],
+			[0, Infinity],
+			[-1, 1000]
+		])
+			expect(estimateCompactionTurns([], tokens, threshold)).toBeNull();
 	});
 });

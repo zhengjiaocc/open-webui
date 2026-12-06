@@ -265,6 +265,61 @@ export const estimateMessagesTokens = (messages: ContextMessage[]): number =>
 		return next;
 	}, 0);
 
+// A turn is one user message and its assistant replies/tools. Ignore unfinished
+// turns and partial turns at a compaction boundary when learning the recent pace.
+export const estimateCompactionTurns = (
+	messages: ContextMessage[],
+	tokens: number,
+	threshold: number
+) => {
+	if (!Number.isFinite(tokens) || tokens < 0 || !Number.isFinite(threshold) || threshold <= 0)
+		return null;
+	const turns: ContextMessage[][] = [];
+	for (const message of messages) {
+		if (message.role === 'user') turns.push([message]);
+		else if (turns.length) turns[turns.length - 1].push(message);
+	}
+	const completed = turns.filter(
+		(turn) =>
+			turn.some(
+				(message) =>
+					message.role === 'assistant' &&
+					message.done !== false &&
+					(Boolean(message.content) || Boolean(message.output?.length))
+			) && !turn.some((message) => message.role === 'assistant' && message.done === false)
+	);
+	const recent = completed
+		.filter(
+			(turn) =>
+				!turn.some(
+					(message) =>
+						summaryOf(message) ||
+						(message.output ?? []).some(
+							(item) => (item as CompactionItem)?.type === 'open_webui:context_compaction'
+						)
+				)
+		)
+		.slice(-8);
+	const remainingTokens = Math.max(0, threshold - tokens);
+	const averageTokens = recent.length
+		? recent.reduce((sum, turn) => sum + estimateMessagesTokens(turn), 0) / recent.length
+		: 0;
+	const remainingTurns =
+		remainingTokens === 0
+			? 0
+			: recent.length >= 3 && averageTokens > 0
+				? Math.ceil(remainingTokens / averageTokens)
+				: null;
+	return {
+		remainingTokens,
+		remainingTurns,
+		currentTurn: completed.length,
+		targetTurn: remainingTurns === null ? null : completed.length + remainingTurns,
+		sampleTurns: recent.length,
+		averageTokens
+	};
+};
+
 // Usage objects survive message copies between streaming events. Weak keys let old
 // checkpoints disappear when a new usage snapshot or chat replaces them.
 const usageCheckpoints = new WeakMap<object, number>();

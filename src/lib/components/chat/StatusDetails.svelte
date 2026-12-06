@@ -1,13 +1,25 @@
 <script lang="ts">
 	import { getContext } from 'svelte';
+	import type { Writable } from 'svelte/store';
+	import type { i18n as I18n } from 'i18next';
 	import { copyToClipboard, createMessagesList } from '$lib/utils';
-	import { getCompactionState, type ContextHistory } from '$lib/utils/contextUsage';
+	import {
+		estimateCompactionTurns,
+		getCompactionState,
+		type ContextHistory
+	} from '$lib/utils/contextUsage';
 	import CompactionDetails from './CompactionDetails.svelte';
 	import Spinner from '$lib/components/common/Spinner.svelte';
 
-	const i18n = getContext<any>('i18n');
+	const i18n = getContext<Writable<I18n>>('i18n');
 
-	export let contextUsage: any = null;
+	export let contextUsage: {
+		tokens?: number;
+		estimated_tokens?: number;
+		threshold?: number | null;
+		percent?: number | null;
+		compaction_count?: number;
+	} | null = null;
 	export let queuedCount = 0;
 	export let taskCount = 0;
 	export let chatId = '';
@@ -48,9 +60,17 @@
 	$: tokens = formatTokenCount(contextUsage?.estimated_tokens || contextUsage?.tokens || 0);
 	$: contextValue = contextUsage
 		? hasThreshold
-			? `${tokens}/${formatTokenCount(contextUsage.threshold)}`
+			? `${tokens}/${formatTokenCount(Number(contextUsage.threshold))}`
 			: `${tokens} ${$i18n.t('tokens')}`
 		: $i18n.t('unknown');
+	$: compactionEstimate =
+		contextCompactionEnabled && hasThreshold
+			? estimateCompactionTurns(
+					messages,
+					Number(contextUsage?.estimated_tokens ?? contextUsage?.tokens ?? 0),
+					Number(contextUsage?.threshold)
+				)
+			: null;
 </script>
 
 <div class="space-y-0.5 text-xs">
@@ -81,6 +101,38 @@
 					class="h-full rounded-full bg-base-300 dark:bg-base-0/20"
 					style={`width: ${Math.min(percent, 100)}%`}
 				></div>
+			</div>
+		{/if}
+		{#if compactionEstimate && !compacting && !compactionFailed}
+			<div
+				class="mt-2 space-y-1 text-xs text-base-500 dark:text-base-400"
+				data-testid="compaction-estimate"
+			>
+				{#if compactionEstimate.remainingTurns === 0}
+					<p>
+						{$i18n.t('Compaction threshold reached; compaction is expected on the next request.')}
+					</p>
+				{:else if compactionEstimate.remainingTurns !== null}
+					<p>
+						{$i18n.t(
+							'Estimated compaction in about {{turns}} more turns (around turn {{target}}).',
+							{ turns: compactionEstimate.remainingTurns, target: compactionEstimate.targetTurn }
+						)}
+					</p>
+					<p class="text-[0.625rem]">
+						{$i18n.t(
+							'Based on the last {{samples}} completed turns. One turn is your message and the model reply; long replies and tools can change this estimate.',
+							{ samples: compactionEstimate.sampleTurns }
+						)}
+					</p>
+				{:else}
+					<p>{$i18n.t('A turn estimate will appear after 3 completed turns.')}</p>
+				{/if}
+				<p>
+					{$i18n.t('About {{tokens}} tokens remaining before compaction.', {
+						tokens: formatTokenCount(compactionEstimate.remainingTokens)
+					})}
+				</p>
 			</div>
 		{/if}
 	</div>
