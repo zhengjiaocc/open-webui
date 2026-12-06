@@ -7,6 +7,13 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 
+class HTTPError(Exception):
+    def __init__(self, status_code, detail):
+        super().__init__(str(detail))
+        self.status_code = status_code
+        self.detail = detail
+
+
 class CompactionVisibilityTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         source = Path(__file__).resolve().parents[1] / 'open_webui/utils/context_compaction.py'
@@ -83,6 +90,7 @@ class CompactionVisibilityTests(unittest.IsolatedAsyncioTestCase):
                 'output_id': lambda prefix: prefix + '-id',
                 'emit_initial_output': emit,
                 'compact_messages': compact,
+                'compaction_error': lambda error: HTTPError(502, {'code': 'context_compaction_failed'}),
                 'request': SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(MODELS={}))),
                 'user': None,
                 'form_data': {'model': 'test'},
@@ -92,7 +100,7 @@ class CompactionVisibilityTests(unittest.IsolatedAsyncioTestCase):
                 namespace,
             )
             if failure:
-                with self.assertRaises(RuntimeError):
+                with self.assertRaises(HTTPError):
                     await namespace['compact_history']([], None)
                 self.assertEqual(output[0]['status'], 'failed')
             else:
@@ -225,6 +233,7 @@ class CompactionVisibilityTests(unittest.IsolatedAsyncioTestCase):
         ns = {
             **self.ns,
             'dataclass': dataclass,
+            'HTTPException': HTTPError,
             '_load_config': AsyncMock(return_value=config),
             '_resolve_token_threshold': lambda *args: 50000,
             '_estimate_request_tokens': lambda *args: 60000,
@@ -232,11 +241,82 @@ class CompactionVisibilityTests(unittest.IsolatedAsyncioTestCase):
         }
         exec(compile(ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[])), str(source), 'exec'), ns)
         messages = [{'role': 'user', 'content': 'old'}, {'role': 'user', 'content': 'new'}]
-        failed = await ns['split_messages'](messages, {'context_compaction_failed': True})
-        self.assertEqual(failed.compacted, [])
-        self.assertEqual(failed.messages, messages)
+        detail = {'code': 'context_compaction_failed'}
+        with self.assertRaises(HTTPError) as blocked:
+            await ns['split_messages'](messages, {'context_compaction_failed': detail})
+        self.assertEqual(blocked.exception.detail, detail)
         fresh = await ns['split_messages'](messages, {})
         self.assertEqual(len(fresh.compacted), 1)
+
+    async def test_all_automatic_failure_handlers_stop_before_model_continuation(self):
+        import logging
+
+        source = Path(__file__).resolve().parents[1] / 'open_webui/utils/middleware.py'
+        tree = ast.parse(source.read_text(encoding='utf-8'))
+        handlers = [
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ExceptHandler)
+            and any(
+                isinstance(child, ast.Constant)
+                and isinstance(child.value, str)
+                and 'compaction failed; stopping generation' in child.value
+                for child in ast.walk(node)
+            )
+        ]
+        self.assertEqual(len(handlers), 3)
+        for handler in handlers:
+            emit = AsyncMock()
+            tools = [{'type': 'function_call_output', 'output': 'completed result'}]
+            namespace = {
+                'provider_failure': HTTPError(402, 'Insufficient Balance'),
+                'compaction_error': lambda error: HTTPError(502, {'code': 'context_compaction_failed'}),
+                'metadata': {},
+                'item': {'status': 'in_progress'},
+                'tools': tools,
+                'emit_output': emit,
+                'log': logging.getLogger('compaction-test'),
+            }
+            # Run the production handler, then a synthetic next model call.
+            body = ast.parse(
+                'async def run():\n try:\n  raise provider_failure\n except Exception:\n  pass\n await next_model()'
+            ).body[0]
+            body.body[0].handlers = [handler]
+            namespace['next_model'] = AsyncMock()
+            with self.assertLogs('compaction-test', level='ERROR'):
+                exec(
+                    compile(ast.fix_missing_locations(ast.Module(body=[body], type_ignores=[])), str(source), 'exec'),
+                    namespace,
+                )
+                with self.assertRaises(HTTPError):
+                    await namespace['run']()
+            namespace['next_model'].assert_not_awaited()
+            self.assertEqual(tools, [{'type': 'function_call_output', 'output': 'completed result'}])
+            if 'Tool loop' in ast.unparse(handler):
+                self.assertEqual(namespace['item']['status'], 'failed')
+                emit.assert_awaited_once()
+
+    async def test_failed_compaction_skips_background_models_and_backend_queue(self):
+        source = Path(__file__).resolve().parents[1] / 'open_webui/utils/middleware.py'
+        function = next(
+            node
+            for node in ast.parse(source.read_text(encoding='utf-8')).body
+            if isinstance(node, ast.AsyncFunctionDef) and node.name == 'background_tasks_handler'
+        )
+        auth = AsyncMock()
+        ns = {'get_verified_user_by_id': auth}
+        exec(compile(ast.fix_missing_locations(ast.Module(body=[function], type_ignores=[])), str(source), 'exec'), ns)
+        await ns['background_tasks_handler'](
+            {
+                'request': None,
+                'form_data': {},
+                'user': SimpleNamespace(id='u'),
+                'metadata': {'context_compaction_failed': {'code': 'context_compaction_failed'}},
+                'tasks': {},
+                'event_emitter': None,
+            }
+        )
+        auth.assert_not_awaited()
 
     async def test_details_route_checks_access_before_reading_history(self):
         source = Path(__file__).resolve().parents[1] / 'open_webui/routers/chats.py'

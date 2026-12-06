@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from itertools import takewhile
 from typing import Any
 
+from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 from open_webui.models.chats import Chats
 from open_webui.models.config import Config
@@ -30,6 +31,36 @@ from open_webui.utils.task import (
 )
 
 log = logging.getLogger(__name__)
+
+
+def compaction_error(error: Exception, model_id: str | None = None) -> HTTPException:
+    """Expose a bounded failure category, never a provider's raw response/history."""
+    if isinstance(error, HTTPException) and isinstance(error.detail, dict):
+        if error.detail.get('code') == 'context_compaction_failed':
+            return error
+    status = getattr(error, 'status_code', None)
+    detail = getattr(error, 'detail', '')
+    text = str(detail or error).lower()
+    reason = (
+        'insufficient_balance'
+        if status == 402 or any(term in text for term in ('insufficient_balance', 'insufficient balance', '余额不足'))
+        else 'authentication'
+        if status in (401, 403)
+        else 'rate_limit'
+        if status == 429
+        else 'provider_error'
+    )
+    return HTTPException(
+        status_code=502,
+        detail={
+            'code': 'context_compaction_failed',
+            'message': 'Context compaction failed. Generation stopped; original context retained. '
+            'Check the compaction model and retry.',
+            'model': model_id,
+            'reason': reason,
+        },
+    )
+
 
 BASE64_DATA_URI_RE = re.compile(r'data:[\w/+.;=%-]*;base64,[A-Za-z0-9+/=]*')
 
@@ -73,10 +104,8 @@ async def split_messages(messages: list[dict], metadata: dict, system_prompt: st
     messages = messages[1:] if system_messages else messages
 
     messages, summary = _apply_latest_summary_checkpoint(messages)
-    # A failed summarizer must not be retried after every tool call in this reply.
-    # Keep any existing checkpoint, and allow a fresh attempt on the next request.
     if metadata.get('context_compaction_failed'):
-        return MessageSplit(system_messages, summary, [], messages)
+        raise HTTPException(status_code=502, detail=metadata['context_compaction_failed'])
     system_prompt = system_prompt or (get_content_from_message(system_messages[0]) if system_messages else '')
     token_threshold = _resolve_token_threshold(config['token_threshold'], config['token_cap'], metadata)
     if token_threshold <= 0 or _estimate_request_tokens(messages, system_prompt, summary) <= token_threshold:
@@ -120,9 +149,10 @@ async def compact_messages(
             bypass_system_prompt,
             snapshot=snapshot,
         )
-    except Exception:
-        metadata['context_compaction_failed'] = True
-        raise
+    except Exception as error:
+        failure = compaction_error(error, snapshot.get('model'))
+        metadata['context_compaction_failed'] = failure.detail
+        raise failure from error
     snapshot['completed_at'] = time.time()
     metadata['last_compaction'] = snapshot
 
@@ -204,18 +234,21 @@ async def compact_chat_branch(request, user, chat: Any, model_id: str, models: d
         return {'ok': True, 'compacted': False, 'reason': 'too_short'}
 
     snapshot = _compaction_snapshot(config['prompt_template'], chat_data.get('params') or {}, model_id)
-    new_summary = await _generate_summary(
-        request,
-        None,
-        user,
-        model_id,
-        models,
-        compacted,
-        messages,
-        summary,
-        snapshot['prompt_template'],
-        snapshot=snapshot,
-    )
+    try:
+        new_summary = await _generate_summary(
+            request,
+            None,
+            user,
+            model_id,
+            models,
+            compacted,
+            messages,
+            summary,
+            snapshot['prompt_template'],
+            snapshot=snapshot,
+        )
+    except Exception as error:
+        raise compaction_error(error, snapshot.get('model')) from error
     snapshot['completed_at'] = time.time()
     await _save_compaction_checkpoint(chat.id, current_id, new_summary, snapshot)
 
@@ -651,15 +684,12 @@ async def _generate_summary(
         }
         if form_data.get('tools'):
             payload['tools'] = copy.deepcopy(form_data['tools'])
-        try:
-            response = await generate_chat_completion(
-                request,
-                form_data=apply_params_to_form_data(payload, models[task_model_id], task_model_params),
-                user=user,
-                bypass_system_prompt=bypass_system_prompt,
-            )
-        except Exception:
-            response = None
+        response = await generate_chat_completion(
+            request,
+            form_data=apply_params_to_form_data(payload, models[task_model_id], task_model_params),
+            user=user,
+            bypass_system_prompt=bypass_system_prompt,
+        )
         text = _response_text(response).strip()
         if text:
             if snapshot is not None:
@@ -701,15 +731,20 @@ def _response_text(response: Any) -> str:
         response = response[0]
 
     if isinstance(response, JSONResponse):
+        status = response.status_code
         try:
             response = JSONCodec.loads(response.body.decode('utf-8', 'replace'))
         except Exception:
+            if status >= 400:
+                raise HTTPException(status_code=status, detail='Provider error')
             return ''
+        if status >= 400:
+            raise HTTPException(status_code=status, detail=response)
 
     if not isinstance(response, dict):
         return ''
     if response.get('error') or response.get('detail'):
-        return ''
+        raise HTTPException(status_code=502, detail=response)
 
     choices = response.get('choices') or []
     if choices:

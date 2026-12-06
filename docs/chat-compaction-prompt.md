@@ -85,13 +85,22 @@ modal is read-only and does not regenerate summaries or execute compaction.
 
 ### Summarizer failure handling
 
-A provider error or empty summary no longer commits a truncated 4000-character
-local-text fallback as a successful checkpoint. Automatic compaction retains the
-existing context and shows failure; manual compaction returns an error without
-saving a replacement. A request-local failure flag prevents repeated summarizer
-attempts during subsequent tool calls in that same reply. The next request can
-retry after the provider recovers. Existing fallback records remain unchanged
-and labelled as fallback; they are not retroactively treated as model summaries.
+A provider error or empty summary never commits a truncated 4000-character
+local-text fallback as a successful checkpoint. Automatic compaction stops the
+current generation before the next chat-model call; original history, the last
+successful checkpoint, and completed tool results are retained. A visible error
+and toast identify the actual compaction model and a bounded failure category
+(balance, authentication, rate limit, or generic provider failure), without
+exposing raw provider responses. Manual compaction returns the same structured
+error without saving a replacement.
+
+Both preparation paths and tool-loop continuations propagate failure. Request-local
+failure state prevents retries, background model tasks, and automatic queue
+processing. The frontend retains the structured failure after reload and leaves
+queued messages waiting until the user retries or sends a new request. A fresh
+request can attempt compaction after the provider recovers. Existing fallback
+records remain unchanged and labelled as fallback.
 
 Regressions exercise empty/error responses, no checkpoint write on failure,
-request-local retry suppression, and a fresh request being allowed to compact.
+blocked model continuations, retained tool results, queue/task suppression,
+localized notification text, and a fresh request being allowed to compact.

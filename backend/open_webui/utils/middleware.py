@@ -90,7 +90,12 @@ from open_webui.utils.auth import get_verified_user_by_id
 from open_webui.utils.chat import generate_chat_completion
 from open_webui.utils.chat_id import is_saved_chat_id, is_temporary_chat_id
 from open_webui.utils.code_interpreter import execute_code_jupyter
-from open_webui.utils.context_compaction import apply_summary_checkpoint, compact_messages, split_messages
+from open_webui.utils.context_compaction import (
+    apply_summary_checkpoint,
+    compact_messages,
+    compaction_error,
+    split_messages,
+)
 from open_webui.utils.files import (
     convert_markdown_base64_images,
     get_file_url_from_base64,
@@ -2241,11 +2246,11 @@ async def process_chat_payload(request, form_data, user, metadata, model):
             result = await compact_messages(
                 request, summary_form_data, user, split, metadata, form_data['model'], request.app.state.MODELS
             )
-        except Exception:
+        except Exception as error:
             if item:
                 item['status'] = 'failed'
                 await emit_initial_output()
-            raise
+            raise compaction_error(error) from error
         if item:
             item.update(status='completed', summary=result[1], compaction=metadata.get('last_compaction'))
             await emit_initial_output()
@@ -2275,9 +2280,9 @@ async def process_chat_payload(request, form_data, user, metadata, model):
             else:
                 compaction_messages = form_data.get('messages', [])
                 form_data['messages'], context_summary = await apply_summary_checkpoint(compaction_messages)
-        except Exception:
-            compaction_messages = None
-            log.exception('Context compaction failed; continuing with full chat history')
+        except Exception as error:
+            log.exception('Context compaction failed; stopping generation')
+            raise compaction_error(error) from error
 
     # Compact the full chain, but prepare history separately from the response being resumed.
     if pending_assistant_message is not None:
@@ -3064,8 +3069,9 @@ async def process_chat_payload(request, form_data, user, metadata, model):
                 form_data['messages'] = [
                     message for message in form_data['messages'] if id(message) not in compacted_ids
                 ]
-        except Exception:
-            log.exception('Context compaction failed; continuing with full chat history')
+        except Exception as error:
+            log.exception('Context compaction failed; stopping generation')
+            raise compaction_error(error) from error
 
         if context_summary:
             summary_content = f'[CONVERSATION SUMMARY]\n{context_summary}'
@@ -3680,6 +3686,9 @@ async def background_tasks_handler(ctx):
     metadata = ctx['metadata']
     tasks = ctx['tasks']
     event_emitter = ctx['event_emitter']
+
+    if metadata.get('context_compaction_failed'):
+        return
 
     if not await get_verified_user_by_id(user.id):
         return
@@ -6321,11 +6330,14 @@ async def streaming_chat_response_handler(response, ctx):
                                         compaction=metadata.get('last_compaction'),
                                     )
                                     await emit_output()
-                            except Exception:
+                            except Exception as error:
                                 if item:
                                     item['status'] = 'failed'
                                     await emit_output()
-                                log.exception('Tool loop context compaction failed; keeping the current context')
+                                failure = compaction_error(error)
+                                metadata['context_compaction_failed'] = failure.detail
+                                log.exception('Tool loop context compaction failed; stopping generation')
+                                raise failure from error
 
                         new_form_data = await convert_url_images_to_base64(new_form_data, user=user)
 
@@ -6605,20 +6617,26 @@ async def streaming_chat_response_handler(response, ctx):
                     )
 
                 await clear_response_stream(request.app.state.redis, response_stream_task_id)
-                await publish_chat_finished_event(
-                    request,
-                    user,
-                    metadata,
-                    title,
-                    get_output_text(current_output) if continuing else ''.join(content_parts),
-                    current_output,
-                )
+                if failure := metadata.get('context_compaction_failed'):
+                    data['error'] = {'content': failure}
+                    await publish_chat_failed_event(request, user, metadata, failure['message'])
+                else:
+                    await publish_chat_finished_event(
+                        request,
+                        user,
+                        metadata,
+                        title,
+                        get_output_text(current_output) if continuing else ''.join(content_parts),
+                        current_output,
+                    )
 
                 from open_webui.utils.subagents import has_upcoming_reply
 
                 # The page shows no notification until the last reply.
-                data['has_upcoming_reply'] = save_to_chat and await has_upcoming_reply(
-                    request, user.id, metadata['chat_id'], metadata['message_id']
+                data['has_upcoming_reply'] = (
+                    not failure
+                    and save_to_chat
+                    and await has_upcoming_reply(request, user.id, metadata['chat_id'], metadata['message_id'])
                 )
                 await event_emitter(
                     {

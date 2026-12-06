@@ -1,4 +1,11 @@
 {
+	"Context compaction failed. Generation has stopped; original context and tool results are retained.": "Context compaction failed. Generation has stopped; original context and tool results are retained.",
+	"Compaction model: {{model}}": "Compaction model: {{model}}",
+	"The compaction provider has insufficient balance.": "The compaction provider has insufficient balance.",
+	"Compaction model authentication failed.": "Compaction model authentication failed.",
+	"The compaction provider rate limit was reached.": "The compaction provider rate limit was reached.",
+	"The compaction model returned an error or no usable summary.": "The compaction model returned an error or no usable summary.",
+	"Check the compaction model settings or provider balance, then retry. Queued messages will wait.": "Check the compaction model settings or provider balance, then retry. Queued messages will wait.",
 	"- usage not recorded": "- usage not recorded",
 	"- usage not recorded · * partial usage": "- usage not recorded · * partial usage",
 	"-1 for no limit, or a positive integer for a specific limit": "",

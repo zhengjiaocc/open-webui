@@ -1,6 +1,9 @@
 <script lang="ts">
 	import Info from '$lib/components/icons/Info.svelte';
 	import Markdown from './Markdown.svelte';
+	import { getContext } from 'svelte';
+	import { getCompactionFailure, compactionFailureMessage } from '$lib/utils/compactionError';
+	const i18n = getContext<typeof import('$lib/i18n').default>('i18n');
 
 	export let content: unknown = '';
 
@@ -35,10 +38,14 @@
 		return JSON.stringify(value) ?? String(value);
 	};
 
-	$: message = getErrorMessage(content) || 'Error submitting message';
+	$: failure = getCompactionFailure(content);
+	$: message = failure
+		? compactionFailureMessage(failure, (key, options) => $i18n.t(key, options))
+		: getErrorMessage(content) || 'Error submitting message';
 </script>
 
 <div
+	role={failure ? 'alert' : undefined}
 	class="my-1.5 flex w-full items-start gap-2 rounded-2xl bg-base-1000/[0.03] px-3 py-2 text-base-500 dark:bg-base-0/[0.04] dark:text-base-400"
 >
 	<Info className="mt-0.5 size-4 shrink-0 text-base-400 dark:text-base-500" strokeWidth="1.8" />

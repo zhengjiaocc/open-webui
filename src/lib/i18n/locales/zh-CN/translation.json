@@ -1,4 +1,11 @@
 {
+	"Context compaction failed. Generation has stopped; original context and tool results are retained.": "上下文压缩失败，已停止本次生成，原有上下文和工具结果已保留。",
+	"Compaction model: {{model}}": "压缩模型：{{model}}",
+	"The compaction provider has insufficient balance.": "压缩模型供应商余额不足。",
+	"Compaction model authentication failed.": "压缩模型认证失败。",
+	"The compaction provider rate limit was reached.": "压缩模型供应商请求频率受限。",
+	"The compaction model returned an error or no usable summary.": "压缩模型返回错误或未生成有效摘要。",
+	"Check the compaction model settings or provider balance, then retry. Queued messages will wait.": "请检查压缩模型配置或供应商余额，处理后重试。排队消息已暂停。",
 	"- usage not recorded": "",
 	"- usage not recorded · * partial usage": "",
 	"-1 for no limit, or a positive integer for a specific limit": "-1 表示无限制，正整数表示具体限制额度",

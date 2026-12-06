@@ -4,6 +4,7 @@
 	import type { AppLayoutContext, MachineContext } from '$lib/types';
 	import { setChatContext } from './context';
 	import { estimateContextTokens, captureUsageCheckpoint } from '$lib/utils/contextUsage';
+	import { getCompactionFailure, compactionFailureMessage } from '$lib/utils/compactionError';
 	import { v4 as uuidv4 } from 'uuid';
 	import { toast } from 'svelte-sonner';
 
@@ -3762,6 +3763,7 @@
 		const queue = $chatRequestQueues[targetChatId];
 		if (!queue || queue.length === 0 || queue[0].error) return;
 		const lastMessage = history.currentId ? history.messages[history.currentId] : null;
+		if (getCompactionFailure(lastMessage?.error)) return;
 		if (
 			(lastMessage?.role === 'assistant' &&
 				!lastMessage.done &&
@@ -4471,9 +4473,13 @@
 			await loadChat();
 		} catch (error) {
 			manualCompactionFailed = true;
-			toast.error(String(error?.detail ?? error?.message ?? $i18n.t('Context compaction failed')), {
-				id: toastId
-			});
+			const failure = getCompactionFailure(error);
+			toast.error(
+				failure
+					? compactionFailureMessage(failure, (key, options) => $i18n.t(key, options))
+					: String(error?.detail ?? error?.message ?? $i18n.t('Context compaction failed')),
+				{ id: toastId }
+			);
 		} finally {
 			compacting = false;
 			messageInput?.focus({ preventScroll: true });
@@ -5567,8 +5573,11 @@
 
 	const handleOpenAIError = (error, responseMessage) => {
 		const responseFailed = responseMessage.done && responseMessage.error;
-		const errorMessage = getErrorMessage(error, $i18n.t('Server connection failed'));
-		responseMessage.error = { content: errorMessage };
+		const failure = getCompactionFailure(error);
+		const errorMessage = failure
+			? compactionFailureMessage(failure, (key, options) => $i18n.t(key, options))
+			: getErrorMessage(error, $i18n.t('Server connection failed'));
+		responseMessage.error = { ...failure, content: errorMessage };
 		responseMessage.done = true;
 		if (responseMessage.statusHistory) {
 			responseMessage.statusHistory = responseMessage.statusHistory.filter(

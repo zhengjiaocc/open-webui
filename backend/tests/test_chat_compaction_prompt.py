@@ -13,6 +13,13 @@ from unittest.mock import AsyncMock
 ROOT = Path(__file__).resolve().parents[1] / 'open_webui'
 
 
+class HTTPError(Exception):
+    def __init__(self, status_code, detail):
+        super().__init__(str(detail))
+        self.status_code = status_code
+        self.detail = detail
+
+
 def load_functions(path, names, namespace):
     source = ast.parse((ROOT / path).read_text(encoding='utf-8'))
     nodes = [
@@ -34,6 +41,7 @@ class ChatCompactionPromptTests(unittest.IsolatedAsyncioTestCase):
             get_messages_map_by_chat_id=AsyncMock(return_value={}),
         )
         self.ns = {
+            'HTTPException': HTTPError,
             '_generate_summary': self.summary,
             '_load_config': AsyncMock(return_value={'enable': True, 'prompt_template': 'GLOBAL'}),
             'Chats': self.chats,
@@ -48,6 +56,7 @@ class ChatCompactionPromptTests(unittest.IsolatedAsyncioTestCase):
         load_functions(
             'utils/context_compaction.py',
             [
+                'compaction_error',
                 '_resolve_prompt_template',
                 '_compaction_snapshot',
                 '_save_compaction_checkpoint',
@@ -192,14 +201,15 @@ class ChatCompactionPromptTests(unittest.IsolatedAsyncioTestCase):
         function.body = [node for node in function.body if not isinstance(node, (ast.Import, ast.ImportFrom))]
 
         class ProviderJSONResponse:
-            def __init__(self, payload):
+            def __init__(self, payload, status_code=200):
                 self.body = json.dumps(payload).encode('utf-8')
+                self.status_code = status_code
 
         for response, expected_method in [
             ({'choices': [{'message': {'content': 'model summary'}}]}, 'summary_prompt'),
-            ({'choices': [{'message': {'content': ''}}]}, None),
-            ({'error': {'code': 'insufficient_balance', 'message': 'Insufficient Balance'}}, None),
-            (ProviderJSONResponse({'detail': '402: Insufficient Balance'}), None),
+            ({'choices': [{'message': {'content': ''}}]}, ValueError),
+            ({'error': {'code': 'insufficient_balance', 'message': 'Insufficient Balance'}}, HTTPError),
+            (ProviderJSONResponse({'detail': 'Insufficient Balance'}, 402), HTTPError),
         ]:
             ns = {
                 'Any': object,
@@ -220,6 +230,7 @@ class ChatCompactionPromptTests(unittest.IsolatedAsyncioTestCase):
                 'generate_chat_completion': AsyncMock(return_value=response),
                 'JSONCodec': json,
                 'JSONResponse': ProviderJSONResponse,
+                'HTTPException': HTTPError,
             }
             load_functions('utils/context_compaction.py', ['_response_text'], ns)
             exec(
@@ -239,14 +250,14 @@ class ChatCompactionPromptTests(unittest.IsolatedAsyncioTestCase):
                 'TEMPLATE',
                 snapshot=snapshot,
             )
-            if expected_method is None:
-                with self.assertRaisesRegex(ValueError, 'no usable summary'):
+            if isinstance(expected_method, type):
+                with self.assertRaises(expected_method):
                     await invocation
                 self.assertNotIn('method', snapshot)
             else:
                 await invocation
             self.assertEqual(snapshot['model'], 'dedicated')
-            if expected_method is not None:
+            if isinstance(expected_method, str):
                 self.assertEqual(snapshot['method'], expected_method)
             # A dedicated summarizer failure must not switch to the chat model
             # or issue another paid request with the user's history.
@@ -261,11 +272,37 @@ class ChatCompactionPromptTests(unittest.IsolatedAsyncioTestCase):
             system_messages=[],
             summary='existing',
         )
-        with self.assertRaises(ValueError):
+        with self.assertRaises(HTTPError) as failure:
             await self.ns['compact_messages'](None, None, None, split, metadata, 'model', {})
-        self.assertTrue(metadata['context_compaction_failed'])
+        self.assertEqual(failure.exception.detail['code'], 'context_compaction_failed')
+        self.assertEqual(metadata['context_compaction_failed'], failure.exception.detail)
         self.chats.upsert_message_to_chat_by_id_and_message_id.assert_not_awaited()
         self.assertNotIn('last_compaction', metadata)
+
+    def test_failure_categories_do_not_expose_raw_provider_details(self):
+        for status, reason in [
+            (402, 'insufficient_balance'),
+            (401, 'authentication'),
+            (429, 'rate_limit'),
+            (500, 'provider_error'),
+        ]:
+            failure = self.ns['compaction_error'](HTTPError(status, 'PRIVATE_PROVIDER_DATA'), 'summary-model')
+            self.assertEqual(failure.detail['reason'], reason)
+            self.assertEqual(failure.detail['model'], 'summary-model')
+            self.assertNotIn('PRIVATE_PROVIDER_DATA', str(failure.detail))
+            self.assertIs(self.ns['compaction_error'](failure), failure)
+
+    async def test_manual_failure_keeps_existing_checkpoints(self):
+        self.summary.side_effect = HTTPError(402, 'Insufficient Balance')
+        self.chats.get_messages_map_by_chat_id.return_value = {
+            'u': {'id': 'u', 'role': 'user', 'content': 'old'},
+            'a': {'id': 'a', 'role': 'assistant', 'content': 'recent'},
+        }
+        chat = SimpleNamespace(id='chat', current_message_id='a', chat={})
+        with self.assertRaises(HTTPError) as failure:
+            await self.ns['compact_chat_branch'](None, None, chat, 'summary-model', {})
+        self.assertEqual(failure.exception.detail['reason'], 'insufficient_balance')
+        self.chats.upsert_message_to_chat_by_id_and_message_id.assert_not_awaited()
 
     def test_custom_template_is_removed_from_provider_parameters(self):
         load_functions('utils/payload.py', ['apply_params_to_form_data', 'remove_open_webui_params'], self.ns)
