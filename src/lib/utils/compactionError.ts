@@ -22,15 +22,14 @@ export function compactionFailureMessage(
 	failure: CompactionFailure,
 	t: (key: string, options?: Record<string, string>) => string
 ): string {
-	const reason = t(
+	const reason =
 		failure.reason === 'insufficient_balance'
-			? 'The compaction provider has insufficient balance.'
+			? t('The compaction provider has insufficient balance.')
 			: failure.reason === 'authentication'
-				? 'Compaction model authentication failed.'
+				? t('Compaction model authentication failed.')
 				: failure.reason === 'rate_limit'
-					? 'The compaction provider rate limit was reached.'
-					: 'The compaction model returned an error or no usable summary.'
-	);
+					? t('The compaction provider rate limit was reached.')
+					: t('The compaction model returned an error or no usable summary.');
 	return [
 		t(
 			'Context compaction failed. Generation has stopped; original context and tool results are retained.'
