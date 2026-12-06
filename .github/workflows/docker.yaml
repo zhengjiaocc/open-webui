@@ -45,6 +45,7 @@ jobs:
           python3 backend/tests/test_deepseek_compaction.py
           python3 backend/tests/test_chat_compaction_prompt.py
           python3 backend/tests/test_compaction_visibility.py
+          python3 backend/tests/test_context_usage_merge.py
           python3 backend/tests/test_request_history.py
           python3 scripts/test_deploy_open_webui.py
           python3 scripts/test_publish_docker_image.py

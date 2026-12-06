@@ -37,4 +37,14 @@ describe('compaction failure notifications', () => {
 		expect(getCompactionFailure({ content: 'Other error' })).toBeNull();
 		expect(getCompactionFailure(null)).toBeNull();
 	});
+	it('explains refused and incomplete summaries without continuing automatically', () => {
+		for (const reason of ['refused', 'incomplete_summary']) {
+			const message = compactionFailureMessage(
+				{ ...detail, reason },
+				(key) => (translations as Record<string, string>)[key] || key
+			);
+			expect(message).toContain('等待你调整配置或手动重试');
+			expect(message).toContain('已停止本次生成');
+		}
+	});
 });

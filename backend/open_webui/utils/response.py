@@ -118,6 +118,10 @@ def merge_usage(current: dict | None, incoming: dict | None) -> dict:
     current_usage = normalize_usage(current or {}) if current else {}
     incoming_usage = normalize_usage(incoming or {}) if incoming else {}
 
+    # Billing totals accumulate across calls; occupancy describes the latest call.
+    if incoming_usage and 'input_tokens' in incoming_usage:
+        incoming_usage['context_tokens'] = incoming_usage['input_tokens'] + incoming_usage.get('output_tokens', 0)
+
     if not incoming_usage:
         return current_usage
     if not current_usage:

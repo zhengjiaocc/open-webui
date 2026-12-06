@@ -297,6 +297,10 @@ class ChatCompactionPromptTests(unittest.IsolatedAsyncioTestCase):
 
         for response, expected_method in [
             ({'choices': [{'message': {'content': 'model summary'}}]}, 'summary_prompt'),
+            ({'choices': [{'message': {'content': '', 'reasoning_content': 'private thinking'}}]}, ValueError),
+            ({'choices': [{'message': {'content': "Sorry, I can't respond to this question."}}]}, ValueError),
+            ({'choices': [{'message': {'content': 'partial summary'}, 'finish_reason': 'length'}]}, ValueError),
+            ({'choices': [{'message': {'refusal': 'refused'}}]}, ValueError),
             ({'choices': [{'message': {'content': ''}}]}, ValueError),
             ({'error': {'code': 'insufficient_balance', 'message': 'Insufficient Balance'}}, HTTPError),
             (ProviderJSONResponse({'detail': 'Insufficient Balance'}, 402), HTTPError),
@@ -323,14 +327,32 @@ class ChatCompactionPromptTests(unittest.IsolatedAsyncioTestCase):
                 'JSONResponse': ProviderJSONResponse,
                 'HTTPException': HTTPError,
             }
-            load_functions('utils/context_compaction.py', ['_response_text'], ns)
+            load_functions('utils/context_compaction.py', ['_response_text', '_validate_summary_text'], ns)
             exec(
                 compile(ast.fix_missing_locations(ast.Module(body=[function], type_ignores=[])), 'generator', 'exec'),
                 ns,
             )
             snapshot = {}
+            original_metadata = {
+                'session_id': 'visible-session',
+                'chat_id': 'visible-chat',
+                'message_id': 'visible-reply',
+            }
+
+            class ScopedRequest:
+                def __init__(self, scope):
+                    self.scope = scope
+
+                @property
+                def state(self):
+                    if '_state' not in self.__dict__:
+                        self._state = SimpleNamespace(**self.scope['state'])
+                    return self._state
+
+            request = ScopedRequest({'type': 'http', 'state': {'metadata': original_metadata}})
+            self.assertIs(request.state.metadata, original_metadata)
             invocation = ns['_generate_summary'](
-                SimpleNamespace(state=SimpleNamespace()),
+                request,
                 None,
                 None,
                 'original',
@@ -353,6 +375,27 @@ class ChatCompactionPromptTests(unittest.IsolatedAsyncioTestCase):
             # A dedicated summarizer failure must not switch to the chat model
             # or issue another paid request with the user's history.
             ns['generate_chat_completion'].assert_awaited_once()
+            provider_args = ns['generate_chat_completion'].await_args
+            self.assertEqual(provider_args.args[0].state.metadata, {'task': 'context_compaction'})
+            self.assertEqual(provider_args.kwargs['form_data']['metadata'], {'task': 'context_compaction'})
+            self.assertIs(request.state.metadata, original_metadata)
+
+    def test_response_parser_preserves_quoted_refusals_and_ignores_reasoning(self):
+        ns = {'JSONCodec': json, 'JSONResponse': type('Response', (), {}), 'HTTPException': HTTPError}
+        load_functions('utils/context_compaction.py', ['_response_text', '_validate_summary_text'], ns)
+        summary = 'User reported: "Sorry, I can\'t respond to this question."\nPending: retry.'
+        self.assertEqual(ns['_response_text']({'choices': [{'message': {'content': summary}}]}), summary)
+        self.assertEqual(
+            ns['_response_text']({'output': [{'type': 'reasoning', 'content': [{'text': 'private'}]}]}), ''
+        )
+        self.assertEqual(
+            ns['_response_text'](
+                {'output': [{'type': 'message', 'content': [{'type': 'output_text', 'text': summary}]}]}
+            ),
+            summary,
+        )
+        with self.assertRaises(ValueError):
+            ns['_response_text']({'output': [{'type': 'message', 'content': [{'type': 'refusal', 'refusal': 'no'}]}]})
 
     async def test_compaction_model_parameters_thinking_and_cached_history(self):
         source = ast.parse((ROOT / 'utils/context_compaction.py').read_text(encoding='utf-8'))
@@ -415,6 +458,7 @@ class ChatCompactionPromptTests(unittest.IsolatedAsyncioTestCase):
             form_data = {
                 'messages': [{'role': 'user', 'content': 'old'}, {'role': 'user', 'content': 'new'}],
                 'temperature': 1.9,
+                'tools': [{'type': 'function', 'function': {'name': 'fixture_tool'}}],
             }
             await ns['_generate_summary'](
                 SimpleNamespace(state=SimpleNamespace()),
@@ -444,8 +488,27 @@ class ChatCompactionPromptTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(options['think'])
             self.assertNotIn('enable_thinking', options)
             self.assertFalse(payload['stream'])
+            if cached:
+                self.assertEqual(payload['tool_choice'], 'none')
             self.assertEqual(chat_params, original)
             self.assertEqual(shared['custom_params']['seed'], '42')
+            if cached:
+                ns['generate_chat_completion'].reset_mock(return_value=True)
+                ns['generate_chat_completion'].return_value = ''
+                with self.assertRaises(ValueError):
+                    await ns['_generate_summary'](
+                        SimpleNamespace(state=SimpleNamespace()),
+                        form_data,
+                        None,
+                        'original',
+                        {key: {'owned_by': provider} for key in ['original', 'global', 'chosen']},
+                        [{'role': 'user', 'content': 'old'}],
+                        [{'role': 'user', 'content': 'new'}],
+                        None,
+                        'TEMPLATE',
+                        compaction_params=chat_params,
+                    )
+                ns['generate_chat_completion'].assert_awaited_once()
             ns['generate_chat_completion'].reset_mock()
             with self.assertRaises(ValueError):
                 await ns['_generate_summary'](
@@ -461,6 +524,14 @@ class ChatCompactionPromptTests(unittest.IsolatedAsyncioTestCase):
                     compaction_params={'compact_model': 'missing'},
                 )
             ns['generate_chat_completion'].assert_not_awaited()
+
+    def test_refusals_and_incomplete_summaries_have_distinct_failure_reasons(self):
+        for text, reason in [
+            ('Context compaction returned a refusal instead of a summary', 'refused'),
+            ('Context compaction returned no usable summary', 'incomplete_summary'),
+        ]:
+            failure = self.ns['compaction_error'](ValueError(text), 'summary-model')
+            self.assertEqual(failure.detail['reason'], reason)
 
     async def test_failed_summary_does_not_persist_a_checkpoint(self):
         self.summary.side_effect = ValueError('no usable summary')

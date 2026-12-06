@@ -49,6 +49,10 @@ def compaction_error(error: Exception, model_id: str | None = None) -> HTTPExcep
         if status in (401, 403)
         else 'rate_limit'
         if status == 429
+        else 'refused'
+        if 'compaction' in text and ('refus' in text or 'content_filter' in text)
+        else 'incomplete_summary'
+        if 'compaction' in text and ('incomplete' in text or 'no usable summary' in text)
         else 'provider_error'
     )
     return HTTPException(
@@ -350,6 +354,8 @@ def _resolve_token_threshold(global_threshold: int, global_cap: int, metadata: d
 
 
 def _usage_token_count(usage: dict) -> int:
+    if usage.get('context_tokens') is not None:
+        return int(usage['context_tokens'])
     prompt_tokens = int(usage.get('prompt_tokens') or usage.get('prompt_eval_count') or 0)
     if not prompt_tokens and (usage.get('prompt_n') is not None or usage.get('cache_n') is not None):
         prompt_tokens = int(usage.get('prompt_n') or 0) + int(usage.get('cache_n') or 0)
@@ -564,11 +570,32 @@ def _apply_latest_summary_checkpoint(messages: list[dict]) -> tuple[list[dict], 
 
 def _estimate_request_tokens(messages: list[dict], system_prompt: str, summary: str | None) -> int:
     """Tokens a request with these messages takes, counted from the latest reply that reports its usage."""
+    # A saved boundary retains replies made BEFORE the summary was created.
+    # Those replies' usage includes the discarded context too.
+    completed_at = max(
+        (
+            float((record.get('compaction') or {}).get('completed_at') or 0)
+            for message in messages
+            for record in [
+                *((message.get('meta') or {}).get('contextCompactions') or []),
+                *[
+                    item
+                    for item in message.get('output') or []
+                    if item.get('type') == 'open_webui:context_compaction'
+                    and item.get('status') not in ('in_progress', 'failed')
+                ],
+            ]
+        ),
+        default=0,
+    )
     for idx in range(len(messages) - 1, -1, -1):
         # A whole-message checkpoint was saved after this reply's usage report.
         # That usage describes the context before compaction, so estimate the summary instead.
         if _get_context_summary_from_message(messages[idx]):
             break
+        prepared_at = ((messages[idx].get('meta') or {}).get('request_context') or {}).get('prepared_at')
+        if completed_at and (not prepared_at or prepared_at <= completed_at):
+            continue
         if tokens := _reported_tokens(messages[idx]):
             return tokens + _estimate_messages_tokens(messages[idx + 1 :])
     return _estimate_tokens(system_prompt) + _estimate_tokens(summary or '') + _estimate_messages_tokens(messages)
@@ -683,12 +710,26 @@ async def _generate_summary(
         if 'options' in custom:
             payload['options'] = {**(payload.get('options') or {}), **custom.pop('options')}
         payload.update(custom)
+        # A summarizer never streams into the live reply or executes its tools,
+        # even when a shared task/custom parameter requests those behaviors.
+        payload['stream'] = False
+        payload['metadata'] = metadata
+        if payload.get('tools'):
+            payload['tool_choice'] = 'none'
         return payload
 
     metadata = {
-        **(request.state.metadata if hasattr(request.state, 'metadata') else {}),
         'task': 'context_compaction',
     }
+    # Dispatch merges request.state.metadata into the payload. Isolate that state
+    # so task output cannot inherit the visible reply's socket/message routing.
+    request = copy.copy(request)
+    if hasattr(request, 'scope'):
+        request.scope = {**request.scope, 'state': {**request.scope.get('state', {}), 'metadata': metadata}}
+        request.__dict__.pop('_state', None)
+    else:
+        request.state = copy.copy(request.state)
+        request.state.metadata = metadata
 
     # Replaying the chat request unchanged lets the provider read the history from its prompt cache.
     # A repeated or transformed boundary cannot safely identify the history to discard.
@@ -720,6 +761,7 @@ async def _generate_summary(
         }
         if form_data.get('tools'):
             payload['tools'] = copy.deepcopy(form_data['tools'])
+            payload['tool_choice'] = 'none'
         response = await generate_chat_completion(
             request,
             form_data=prepare_payload(payload),
@@ -731,6 +773,8 @@ async def _generate_summary(
             if snapshot is not None:
                 snapshot['method'] = 'cached_history'
             return text
+        # Pause for user action; do not silently issue another summarization call.
+        raise ValueError('Context compaction returned no usable summary; original context retained')
 
     prompt = await render_prompt(summary_prompt_template)
     payload = {
@@ -785,16 +829,45 @@ def _response_text(response: Any) -> str:
     choices = response.get('choices') or []
     if choices:
         message = choices[0].get('message') or {}
+        if message.get('refusal') or choices[0].get('finish_reason') in ('content_filter', 'length'):
+            raise ValueError('Context compaction was refused or incomplete; original context retained')
         if message.get('tool_calls'):
             return ''
-        return message.get('content') or message.get('reasoning_content') or ''
+        # Thinking alone is not a final summary.
+        text = message.get('content') or ''
+        if isinstance(text, list):
+            if any(part.get('type') == 'refusal' for part in text if isinstance(part, dict)):
+                raise ValueError('Context compaction was refused; original context retained')
+            text = '\n'.join(part.get('text', '') for part in text if isinstance(part, dict))
+        return _validate_summary_text(text)
 
+    if response.get('status') == 'incomplete':
+        raise ValueError('Context compaction was incomplete; original context retained')
     parts = []
     for item in response.get('output') or []:
+        if item.get('type') != 'message':
+            continue
         for content in item.get('content') or []:
             if isinstance(content, dict):
+                if content.get('type') == 'refusal':
+                    raise ValueError('Context compaction was refused; original context retained')
                 parts.append(content.get('text') or content.get('content') or '')
-    return '\n'.join(part for part in parts if part)
+    return _validate_summary_text('\n'.join(part for part in parts if part))
+
+
+def _validate_summary_text(text: str) -> str:
+    # Only reject a standalone provider refusal, never words quoted in a summary.
+    normalized = ' '.join(text.strip().lower().replace('’', "'").split()).rstrip('.。!！')
+    if normalized in {
+        "sorry, i can't respond to this question",
+        "i'm sorry, i can't respond to this question",
+        'i cannot respond to this question',
+        "sorry, i can't assist with that",
+        "i'm sorry, i can't help with that",
+        '抱歉，我无法回答这个问题',
+    }:
+        raise ValueError('Context compaction returned a refusal instead of a summary; original context retained')
+    return text
 
 
 def _estimate_messages_tokens(messages: list[dict]) -> int:

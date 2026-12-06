@@ -1538,6 +1538,7 @@ export const getUsageTokenCount = (usage?: Record<string, unknown> | null) => {
 	if (!usage) {
 		return 0;
 	}
+	if (usage.context_tokens != null) return toTokenCount(usage.context_tokens);
 
 	let promptTokens = toTokenCount(usage.prompt_tokens || usage.prompt_eval_count || 0);
 	if (!promptTokens && (usage.prompt_n != null || usage.cache_n != null)) {
