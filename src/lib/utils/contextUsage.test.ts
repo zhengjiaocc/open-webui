@@ -73,17 +73,17 @@ describe('history carried by the next message', () => {
 		expect(previewOutgoingHistory(data, null, '', false).turns).toBe(10);
 	});
 	it('predicts a whole-turn split including the draft when the threshold is crossed', () => {
-		const data = history(10);
+		const data = history(160);
 		const before = JSON.stringify(data);
 		const usage = { estimated_tokens: 990, threshold: 1000, retention_percentage: 40 };
 		expect(previewOutgoingHistory(data, usage, 'x'.repeat(100), true)).toMatchObject({
-			turns: 4,
-			messageCount: 8,
+			turns: 64,
+			messageCount: 128,
 			hasSummary: true,
 			willCompact: true,
 			predicted: true
 		});
-		expect(previewOutgoingHistory(data, usage, '', true).turns).toBe(10);
+		expect(previewOutgoingHistory(data, usage, '', true).turns).toBe(160);
 		expect(JSON.stringify(data)).toBe(before);
 	});
 	it('uses server counts for lazy history and ignores stale counts from another branch', () => {

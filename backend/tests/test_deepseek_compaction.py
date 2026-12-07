@@ -101,6 +101,16 @@ class DeepSeekCompactionTests(unittest.TestCase):
         self.assertNotIn('old thought', json.dumps(request))
         self.assertEqual(original[1]['output'], output)
 
+    def test_conversation_compaction_keeps_at_least_128_original_messages(self):
+        split = self.ns['_find_compaction_boundary']
+        for count in (64, 128, 129, 160, 321, 600):
+            messages = [{'role': 'user' if i % 2 == 0 else 'assistant'} for i in range(count)]
+            boundary = split(messages)
+            self.assertGreaterEqual(count - boundary, min(count, 128))
+            if boundary:
+                self.assertEqual(messages[boundary]['role'], 'user')
+        self.assertEqual(split([{'role': 'user'}, {'role': 'assistant'}] * 80), 32)
+
     def test_tool_loop_compaction_retains_reasoning_and_empty_tool_field(self):
         replay = self.ns['convert_output_to_messages'](
             [*self.output('first', 'first thought'), *self.output('second', 'second thought')],
