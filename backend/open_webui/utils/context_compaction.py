@@ -613,12 +613,9 @@ def _reported_tokens(message: dict) -> int:
 
 def _find_compaction_boundary(messages: list[dict], retention_percentage: int = 40) -> int:
     retention_percentage = _clamp_retention_percentage(retention_percentage)
-    # Preserve at least 128 original conversation messages. Tool-loop compaction
-    # has its own call/result boundaries and must remain able to trim a large turn.
-    tool_loop = any(message.get('role') == 'tool' for message in messages)
-    keep_count = max(2 if tool_loop else 128, len(messages) * retention_percentage // 100)
+    keep_count = max(2, len(messages) * retention_percentage // 100)
     target = max(1, len(messages) - keep_count)
-    if tool_loop:
+    if any(message.get('role') == 'tool' for message in messages):
         # Keep each call/result batch and its following image messages together.
         boundaries = [
             idx
@@ -627,8 +624,8 @@ def _find_compaction_boundary(messages: list[dict], retention_percentage: int = 
         ][1:]
     else:
         boundaries = [idx for idx, message in enumerate(messages) if message.get('role') == 'user'][1:]
-        # Rounding to a whole user turn may retain more, never fewer, than the floor.
-        target = max(0, len(messages) - keep_count)
+        # The first later user turn stays a valid boundary even inside the retained share.
+        target = max(target, min(boundaries, default=0))
     return next((idx for idx in reversed(boundaries) if idx <= target), 0)
 
 

@@ -374,11 +374,11 @@ export const previewOutgoingHistory = (
 		// participates in the split but is never counted as historical conversation.
 		const candidates = [...messages, { role: 'user', content: draft }];
 		const retention = Math.min(50, Math.max(10, usage?.retention_percentage ?? 40));
-		const keep = Math.max(128, Math.floor((candidates.length * retention) / 100));
+		const keep = Math.max(2, Math.floor((candidates.length * retention) / 100));
 		const boundaries = candidates
 			.flatMap((message, index) => (message.role === 'user' ? [index] : []))
 			.slice(1);
-		const target = Math.max(0, candidates.length - keep);
+		const target = Math.max(1, candidates.length - keep, boundaries[0] ?? 0);
 		const boundary = boundaries.filter((index) => index <= target).at(-1) ?? 0;
 		if (boundary > 0) {
 			turns = messages.slice(boundary).filter((message) => message.role === 'user').length;
