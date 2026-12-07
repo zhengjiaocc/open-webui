@@ -1237,7 +1237,11 @@ class ChatTable:
                 'role': role,
                 'timestamp': message.get('timestamp') or int(time.time()),
             }
-            history['currentId'] = message_id
+            # Late tool/task output may arrive without the user-turn parent.
+            # Preserve the record, but never replace an existing conversation's
+            # current branch with a detached root created by a partial update.
+            if parent_id is not None or len(messages) == 1:
+                history['currentId'] = message_id
 
         ChatTable._add_child_id_to_parent(messages, messages[message_id].get('parentId'), message_id)
         return messages[message_id]
