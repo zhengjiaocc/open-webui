@@ -183,7 +183,9 @@ async def compact_messages(
     # Only whole-turn user boundaries correspond to persisted chat checkpoints.
     checkpoint_meta = None
     if checkpoint.get('role') == 'user' and is_saved_chat_id(chat_id) and checkpoint_message_id:
-        checkpoint_meta = await _save_compaction_checkpoint(chat_id, checkpoint_message_id, new_summary, snapshot, reply_id)
+        checkpoint_meta = await _save_compaction_checkpoint(
+            chat_id, checkpoint_message_id, new_summary, snapshot, reply_id
+        )
 
     log.info(
         'Compacted chat context for chat=%s checkpoint=%s response=%s dropped=%d kept=%d summary_chars=%d',

@@ -74,18 +74,26 @@ class EndpointTests(unittest.IsolatedAsyncioTestCase):
     async def test_chat_list_preserves_importance_and_new_run_status(self):
         rows = [SimpleNamespace(id=value) for value in ('active', 'waiting', 'idle')]
         chats = SimpleNamespace(get_important_chats=AsyncMock(return_value=[{'id': 'idle'}]))
-        messages = SimpleNamespace(
-            get_in_progress_chats=AsyncMock(return_value={'active': False, 'waiting': True})
-        )
+        messages = SimpleNamespace(get_in_progress_chats=AsyncMock(return_value={'active': False, 'waiting': True}))
         runs = AsyncMock(side_effect=lambda redis, chat_id: chat_id == 'active')
-        function = load_endpoint('add_active_state_to_chat_list', {
-            'Chats': chats, 'ChatMessages': messages, 'has_active_runs': runs,
-        })
+        function = load_endpoint(
+            'add_active_state_to_chat_list',
+            {
+                'Chats': chats,
+                'ChatMessages': messages,
+                'has_active_runs': runs,
+            },
+        )
         request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(redis=None)))
         result = await function(request, rows, db='session')
-        self.assertEqual([(row.important, row.active, row.pending_approval) for row in result], [
-            (False, True, False), (False, False, True), (True, False, False),
-        ])
+        self.assertEqual(
+            [(row.important, row.active, row.pending_approval) for row in result],
+            [
+                (False, True, False),
+                (False, False, True),
+                (True, False, False),
+            ],
+        )
         messages.get_in_progress_chats.assert_awaited_once_with(['active', 'waiting', 'idle'], db='session')
         self.assertEqual(runs.await_count, 2)
 
