@@ -367,6 +367,9 @@ def deploy(args):
             ],
             stdout=subprocess.DEVNULL,
         )
+        # Keep automation side effects disabled, but allow the preview to reach
+        # configured model providers. The internal network alone blocks DNS/egress.
+        run(['docker', 'network', 'connect', 'bridge', PREPROD])
         healthy = False
         for _ in range(180):
             state = inspect('container', PREPROD)['State']
@@ -395,6 +398,8 @@ def deploy(args):
         network_config = actual['NetworkSettings']['Networks'].get(PREPROD_NETWORK)
         if not network_config or not network_config.get('IPAddress'):
             raise RuntimeError('Preproduction container has no address on its internal network.')
+        if 'bridge' not in actual['NetworkSettings']['Networks']:
+            raise RuntimeError('Preproduction container is not connected to the model-provider network.')
         configure_host_proxy(network_config['IPAddress'])
         verify = r"""
 import json,sqlite3
