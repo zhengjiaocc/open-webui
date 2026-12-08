@@ -27,6 +27,7 @@ from open_webui.models.chat_messages import ChatMessages
 from open_webui.models.chats import Chats, chat_search_content_query, chat_search_terms
 from open_webui.models.config import Config
 from open_webui.models.groups import Groups
+from open_webui.models.automations import AutomationSchedule
 from open_webui.models.messages import Message, Messages
 from open_webui.models.notes import NotePageConflict, Notes, get_content_files, get_page, matching_page
 from open_webui.models.users import UserModel, Users, UserSettings
