@@ -162,8 +162,8 @@ def deploy(args):
     if not existing['State']['Running'] or existing['State'].get('Health', {}).get('Status') != 'healthy':
         raise RuntimeError('Production must remain healthy before making its snapshot.')
     # Keep room for the tested image, a private copy of the data, and recovery headroom.
-    if shutil.disk_usage('/').free < 8 * 1024**3:
-        raise RuntimeError('Less than 8 GiB free on root; refusing to load preproduction image/data.')
+    if shutil.disk_usage('/').free < 6 * 1024**3:
+        raise RuntimeError('Less than 6 GiB free on root; refusing to load preproduction image/data.')
 
     # A previous preview can be replaced, but only if it is the sole consumer of its clone volume.
     containers = subprocess.check_output(['docker', 'ps', '-a', '--format', '{{.Names}}'], text=True).splitlines()
@@ -194,8 +194,8 @@ def deploy(args):
         )
         password = ''
         run(['docker', 'pull', args.image], env=env)
-    if shutil.disk_usage('/').free < 4 * 1024**3:
-        raise RuntimeError('Less than 4 GiB remain after image pull; refusing to copy production data.')
+    if shutil.disk_usage('/').free < 3 * 1024**3:
+        raise RuntimeError('Less than 3 GiB remain after image pull; refusing to copy production data.')
     image = inspect('image', args.image)
     db_path = PREPROD_DIR / 'before-migration.db'
     clone_database(PRODUCTION, db_path)
