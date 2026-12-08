@@ -296,7 +296,7 @@ def deploy(args):
         verify = r"""
 import json,sqlite3
 expected=json.load(open('/backup/expected-counts.json'))
-db=sqlite3.connect('file:/data/webui.db?mode=ro',uri=True)
+db=sqlite3.connect('file:/app/backend/data/webui.db?mode=ro',uri=True)
 counts={table:db.execute('SELECT count(*) FROM "'+table+'"').fetchone()[0] for table in expected}
 assert counts==expected,(counts,expected)
 assert db.execute('PRAGMA integrity_check').fetchone()[0]=='ok'
@@ -327,10 +327,14 @@ print(json.dumps({'preserved_counts':counts,'revision':db.execute('SELECT versio
                 '-c',
                 verify,
             ],
-            check=True,
+            check=False,
             capture_output=True,
             text=True,
         )
+        if validation.returncode:
+            raise RuntimeError(
+                f'Preproduction data validation failed: {validation.stdout}{validation.stderr}'
+            )
         print(
             f'PREPROD_READY image={args.image} url={PREPROD_URL} validation={validation.stdout.strip()}',
             flush=True,
