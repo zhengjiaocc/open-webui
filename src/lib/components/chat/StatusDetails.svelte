@@ -1,39 +1,15 @@
 <script lang="ts">
 	import { getContext } from 'svelte';
-	import type { Writable } from 'svelte/store';
-	import type { i18n as I18n } from 'i18next';
-	import { copyToClipboard, createMessagesList } from '$lib/utils';
-	import {
-		estimateCompactionTurns,
-		getCompactionState,
-		type ContextHistory
-	} from '$lib/utils/contextUsage';
-	import CompactionDetails from './CompactionDetails.svelte';
-	import Spinner from '$lib/components/common/Spinner.svelte';
+	import { copyToClipboard } from '$lib/utils';
 
-	const i18n = getContext<Writable<I18n>>('i18n');
+	const i18n = getContext<any>('i18n');
 
-	export let contextUsage: {
-		tokens?: number;
-		estimated_tokens?: number;
-		threshold?: number | null;
-		percent?: number | null;
-		compaction_count?: number;
-	} | null = null;
+	export let contextUsage: any = null;
 	export let queuedCount = 0;
-	export let taskCount = 0;
+	export let todoCount = 0;
 	export let chatId = '';
 	export let onCompact: (() => void) | undefined = undefined;
-	export let history: ContextHistory = { currentId: null, messages: {} };
-	export let params: Record<string, unknown> = {};
-	export let contextCompactionEnabled = false;
-	export let manualCompacting = false;
-	export let manualCompactionFailed = false;
-	$: messages = createMessagesList(history, history.currentId);
-	$: compaction = getCompactionState(messages);
-	$: compacting = manualCompacting || compaction.status === 'in_progress';
-	$: compactionFailed = manualCompactionFailed || compaction.status === 'failed';
-	$: hasSummary = !!compaction.summary || (contextUsage?.compaction_count ?? 0) > 0;
+	export let showContextDetails = true;
 
 	let copied = false;
 
@@ -60,17 +36,36 @@
 	$: tokens = formatTokenCount(contextUsage?.estimated_tokens || contextUsage?.tokens || 0);
 	$: contextValue = contextUsage
 		? hasThreshold
-			? `${tokens}/${formatTokenCount(Number(contextUsage.threshold))}`
+			? `${tokens}/${formatTokenCount(contextUsage.threshold)}`
 			: `${tokens} ${$i18n.t('tokens')}`
 		: $i18n.t('unknown');
-	$: compactionEstimate =
-		contextCompactionEnabled && hasThreshold
-			? estimateCompactionTurns(
-					messages,
-					Number(contextUsage?.estimated_tokens ?? contextUsage?.tokens ?? 0),
-					Number(contextUsage?.threshold)
-				)
-			: null;
+	$: segments = contextUsage?.breakdown
+		? [
+				{
+					tokens: contextUsage.breakdown.system,
+					label: $i18n.t('System prompt'),
+					color: 'bg-amber-400/80'
+				},
+				{
+					tokens: contextUsage.breakdown.tools,
+					label: $i18n.t('Tools'),
+					color: 'bg-orange-400/80'
+				},
+				{
+					tokens: contextUsage.breakdown.summary,
+					label: $i18n.t('Summary'),
+					color: 'bg-teal-400/80'
+				},
+				{
+					tokens: contextUsage.breakdown.conversation,
+					label: $i18n.t('Conversation'),
+					color: 'bg-blue-400/80'
+				}
+			].filter((segment) => segment.tokens > 0)
+		: [];
+	$: segmentTotal = segments.reduce((sum, segment) => sum + segment.tokens, 0);
+	// Without a threshold the parts fill the track; with one, the bar is as long as the percent used.
+	$: fillWidth = hasThreshold ? Math.min(percent, 100) : 100;
 </script>
 
 <div class="space-y-0.5 text-xs">
@@ -82,6 +77,59 @@
 					<span class="text-base-500">{$i18n.t('{{percent}}% used', { percent })}</span>
 				{/if}
 			</span>
+			<span class="shrink-0 text-base-500">
+				{contextValue}
+			</span>
+		</div>
+		{#if segments.length}
+			<div class="mt-1.5 h-1 overflow-hidden rounded-full bg-base-100 dark:bg-base-0/8">
+				<div class="flex h-full gap-px" style={`width: ${fillWidth}%`}>
+					{#each segments as segment}
+						<div
+							class="h-full min-w-0.5 rounded-full {segment.color}"
+							style={`flex: ${segment.tokens / segmentTotal}`}
+						></div>
+					{/each}
+				</div>
+			</div>
+
+			{#if showContextDetails}
+				<div class="mt-1.5">
+					{#each segments as segment}
+						<div class="flex min-h-5 items-center gap-2">
+							<span class="size-2 shrink-0 rounded-[2px] {segment.color}"></span>
+							<span class="min-w-0 flex-1 truncate">{segment.label}</span>
+							<span class="font-mono text-[0.625rem] text-base-400 dark:text-base-600">
+								{formatTokenCount(segment.tokens)}
+							</span>
+						</div>
+					{/each}
+				</div>
+			{/if}
+		{:else if hasThreshold}
+			<div class="mt-1.5 h-0.5 overflow-hidden rounded-full bg-base-100 dark:bg-base-0/8">
+				<div
+					class="h-full rounded-full bg-base-300 dark:bg-base-0/20"
+					style={`width: ${Math.min(percent, 100)}%`}
+				></div>
+			</div>
+		{/if}
+	</div>
+
+	{#if showContextDetails && (hasThreshold || onCompact)}
+		<div class="-mt-1 mb-1 flex min-h-5 items-center gap-3">
+			<span class="min-w-0 flex-1 truncate text-base-500">
+				{#if hasThreshold}
+					{$i18n.t('Compact at {{threshold}}', {
+						threshold: formatTokenCount(contextUsage.threshold)
+					})}
+					{#if contextUsage.context_window}
+						<span class="text-base-400 dark:text-base-600">
+							/ {formatTokenCount(contextUsage.context_window)}
+						</span>
+					{/if}
+				{/if}
+			</span>
 			{#if onCompact}
 				<button
 					type="button"
@@ -91,51 +139,8 @@
 					{$i18n.t('Compact')}
 				</button>
 			{/if}
-			<span class="shrink-0 text-base-500">
-				{contextValue}
-			</span>
 		</div>
-		{#if hasThreshold}
-			<div class="mt-1.5 h-0.5 overflow-hidden rounded-full bg-base-100 dark:bg-base-0/8">
-				<div
-					class="h-full rounded-full bg-base-300 dark:bg-base-0/20"
-					style={`width: ${Math.min(percent, 100)}%`}
-				></div>
-			</div>
-		{/if}
-		{#if compactionEstimate && !compacting && !compactionFailed}
-			<div
-				class="mt-2 space-y-1 text-xs text-base-500 dark:text-base-400"
-				data-testid="compaction-estimate"
-			>
-				{#if compactionEstimate.remainingTurns === 0}
-					<p>
-						{$i18n.t('Compaction threshold reached; compaction is expected on the next request.')}
-					</p>
-				{:else if compactionEstimate.remainingTurns !== null}
-					<p>
-						{$i18n.t(
-							'Estimated compaction in about {{turns}} more turns (around turn {{target}}).',
-							{ turns: compactionEstimate.remainingTurns, target: compactionEstimate.targetTurn }
-						)}
-					</p>
-					<p class="text-[0.625rem]">
-						{$i18n.t(
-							'Based on the last {{samples}} completed turns. One turn is your message and the model reply; long replies and tools can change this estimate.',
-							{ samples: compactionEstimate.sampleTurns }
-						)}
-					</p>
-				{:else}
-					<p>{$i18n.t('A turn estimate will appear after 3 completed turns.')}</p>
-				{/if}
-				<p>
-					{$i18n.t('About {{tokens}} tokens remaining before compaction.', {
-						tokens: formatTokenCount(compactionEstimate.remainingTokens)
-					})}
-				</p>
-			</div>
-		{/if}
-	</div>
+	{/if}
 
 	{#if queuedCount}
 		<div class="flex min-h-5 items-center gap-3 text-base-600 dark:text-base-400">
@@ -147,7 +152,7 @@
 	{/if}
 
 	<div class="flex min-h-5 items-center gap-3 text-base-600 dark:text-base-400">
-		<span class="min-w-0 flex-1 truncate">{$i18n.t('Chat ID')}</span>
+		<span class="flex-1 whitespace-nowrap">{$i18n.t('Chat ID')}</span>
 		{#if chatId}
 			<button
 				type="button"
@@ -161,25 +166,12 @@
 		{/if}
 	</div>
 
-	{#if taskCount}
+	{#if todoCount}
 		<div class="flex min-h-5 items-center gap-3 text-base-600 dark:text-base-400">
-			<span class="min-w-0 flex-1 truncate">{$i18n.t('Tasks')}</span>
+			<span class="min-w-0 flex-1 truncate">{$i18n.t('To-dos')}</span>
 			<span class="font-mono text-[0.625rem] text-base-400 dark:text-base-600">
-				{taskCount}
+				{todoCount}
 			</span>
 		</div>
-	{/if}
-	{#if contextCompactionEnabled && history.currentId}
-		<div role="status" class="flex items-center gap-1.5 pt-1 text-base-500">
-			{#if compacting}<Spinner className="size-3" />{/if}
-			{compacting
-				? $i18n.t('Compacting context')
-				: compactionFailed
-					? $i18n.t('Context compaction failed')
-					: hasSummary
-						? $i18n.t('Context compacted')
-						: $i18n.t('Context not compacted')}
-		</div>
-		<CompactionDetails {chatId} currentId={history.currentId} {messages} {params} />
 	{/if}
 </div>

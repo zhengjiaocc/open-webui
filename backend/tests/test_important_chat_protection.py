@@ -88,6 +88,7 @@ class EndpointTests(unittest.IsolatedAsyncioTestCase):
             'Chats': self.chats,
             'require_important_chat_confirmation': protection.require_important_chat_confirmation,
             'stop_item_tasks': self.stop,
+            'stop_item_runs': self.stop,
             'HTTPException': HTTPException,
             'ENABLE_ADMIN_CHAT_ACCESS': False,
             'status': SimpleNamespace(HTTP_404_NOT_FOUND=404),

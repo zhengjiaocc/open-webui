@@ -21,6 +21,7 @@ from open_webui.utils.misc import (
     get_content_from_message,
     get_last_user_message,
     get_message_list,
+    get_system_message,
     is_empty_reply,
 )
 from open_webui.utils.payload import apply_params_to_form_data
@@ -68,6 +69,18 @@ def compaction_error(error: Exception, model_id: str | None = None) -> HTTPExcep
 
 
 BASE64_DATA_URI_RE = re.compile(r'data:[\w/+.;=%-]*;base64,[A-Za-z0-9+/=]*')
+# Not counted: our own bookkeeping, plus reasoning ciphertext whose length says nothing about its tokens.
+OUTPUT_METADATA_KEYS = {
+    'encrypted_content',
+    'id',
+    'original_arguments',
+    'display_labels',
+    'tool_id',
+    'tool_type',
+    'started_at',
+    'ended_at',
+    'duration',
+}
 
 DEFAULT_CONTEXT_COMPACTION_PROMPT = """### Task:
 Summarize the conversation history that will be compacted out of the active chat context.
@@ -165,6 +178,8 @@ async def compact_messages(
     chat_id = metadata.get('chat_id')
     checkpoint = split.messages[0]
     checkpoint_message_id = checkpoint.get('id') or metadata.get('user_message_id') or metadata.get('message_id')
+    # Usage reported up to the reply before this turn was counted before the summary.
+    reply_id = (metadata.get('user_message') or {}).get('parentId')
     # Only whole-turn user boundaries correspond to persisted chat checkpoints.
     checkpoint_meta = None
     if checkpoint.get('role') == 'user' and is_saved_chat_id(chat_id) and checkpoint_message_id:
@@ -508,6 +523,22 @@ def _build_context_usage(tokens: int, threshold: int) -> dict:
     }
 
 
+def estimate_context_breakdown(form_data: dict, summary: str | None, model_system: str | None = None) -> dict:
+    """Estimated tokens of the request parts that are not conversation.
+
+    model_system is the model's own system prompt, which provider routes add after this runs.
+    """
+    system_message = get_system_message(form_data.get('messages', []))
+    system_tokens = _estimate_tokens(get_content_from_message(system_message) or '') if system_message else 0
+    # The summary rides in the system message as its last block.
+    summary_tokens = _estimate_tokens(f'[CONVERSATION SUMMARY]\n{summary}') if summary else 0
+    return {
+        'system': max(0, system_tokens - summary_tokens) + _estimate_tokens(model_system or ''),
+        'summary': summary_tokens,
+        'tools': _estimate_tokens(form_data.get('tools')),
+    }
+
+
 def _get_context_summary_from_message(message: dict) -> str | None:
     value = message.get('contextSummary') or message.get('context_summary')
     return value if isinstance(value, str) and value.strip() else None
@@ -523,7 +554,20 @@ def _apply_latest_summary_checkpoint(messages: list[dict]) -> tuple[list[dict], 
                     [{**message, 'contextSummary': None, 'context_summary': None}]
                 )
                 message = {**message, 'output': trimmed_message['output']}
-            return [message, *messages[idx + 1 :]], value
+            # A reply compacted on demand, and replies counted before the summary, carry the replaced history's usage.
+            messages = [message, *messages[idx + 1 :]]
+            idx = next(
+                (
+                    position
+                    for position, earlier_message in enumerate(messages)
+                    if earlier_message.get('id') == message.get('contextSummaryReplyId')
+                ),
+                0,
+            )
+            return [
+                {key: item for key, item in earlier_message.items() if key != 'usage'}
+                for earlier_message in messages[: idx + 1]
+            ] + messages[idx + 1 :], value
 
         marker = next(
             (
@@ -554,6 +598,12 @@ def _apply_latest_summary_checkpoint(messages: list[dict]) -> tuple[list[dict], 
             else:
                 while start and output[start - 1].get('type') != 'function_call_output':
                     start -= 1
+                # No model call answered after the compaction, so this usage predates it.
+                if message['output'][-1] is marker:
+                    messages = [
+                        {key: value for key, value in earlier_message.items() if key != 'usage'}
+                        for earlier_message in messages[: idx + 1]
+                    ] + messages[idx + 1 :]
                 return [
                     *messages[max(0, cut_idx - 1) : cut_idx],
                     {
@@ -608,7 +658,7 @@ def _reported_tokens(message: dict) -> int:
         return 0
     # Tool results that end the reply came back after the report, e.g. ones too long for the model to answer.
     outputs = takewhile(lambda item: item.get('type') == 'function_call_output', reversed(message.get('output') or []))
-    return tokens + sum(_estimate_tokens(item) for item in outputs)
+    return tokens + _estimate_output_tokens(list(outputs))
 
 
 def _find_compaction_boundary(messages: list[dict], retention_percentage: int = 40) -> int:
@@ -649,7 +699,7 @@ async def _generate_summary(
     models = await add_tether_model(request, user, model_id, models)
 
     task_config = await Config.get_many(
-        'task.model.params',
+        'system_model.params',
         'chat.context_compaction.model',
     )
     compaction_params = compaction_params or {}
@@ -659,11 +709,11 @@ async def _generate_summary(
         if override_model not in models:
             raise ValueError('The selected chat compaction model is unavailable')
     context_compaction_model = override_model or task_config.get('chat.context_compaction.model')
-    task_model_id = context_compaction_model if context_compaction_model in models else model_id
-    if task_model_id not in models:
+    compaction_model_id = context_compaction_model if context_compaction_model in models else model_id
+    if compaction_model_id not in models:
         raise ValueError('No available model for context compaction')
     if snapshot is not None:
-        snapshot['model'] = task_model_id
+        snapshot['model'] = compaction_model_id
 
     summary_prompt_template = summary_prompt_template.strip() or DEFAULT_CONTEXT_COMPACTION_PROMPT
     boundary_prefix = _message_prefix(messages[0])
@@ -693,18 +743,23 @@ async def _generate_summary(
         prompt = prompt_variables_template(prompt, {'{{PREVIOUS_SUMMARY}}': summary or ''})
         return await prompt_template(prompt, user)
 
-    task_model_params = task_config.get('task.model.params') or {}
-    if not isinstance(task_model_params, dict):
-        task_model_params = {}
-    task_model_params = {key: value for key, value in task_model_params.items() if value is not None and value != ''}
+    system_model_params = task_config.get('system_model.params') or {}
+    if not isinstance(system_model_params, dict):
+        system_model_params = {}
+    system_model_params = {
+        key: value for key, value in system_model_params.items() if value is not None and value != ''
+    }
+    task_model_params = copy.deepcopy(system_model_params)
 
     def prepare_payload(payload: dict) -> dict:
-        payload = apply_params_to_form_data(payload, models[task_model_id], copy.deepcopy(task_model_params))
+        payload = apply_params_to_form_data(payload, models[compaction_model_id], copy.deepcopy(task_model_params))
         overrides = compaction_params.get('compact_model_params') or {}
         if not isinstance(overrides, dict):
             raise ValueError('Compaction model parameters must be an object')
         overrides = {key: value for key, value in overrides.items() if value is not None and value != ''}
-        custom = apply_params_to_form_data({'model': task_model_id}, models[task_model_id], copy.deepcopy(overrides))
+        custom = apply_params_to_form_data(
+            {'model': compaction_model_id}, models[compaction_model_id], copy.deepcopy(overrides)
+        )
         for key in ('model', 'messages', 'metadata', 'stream', 'tools', 'params', 'previous_response_id'):
             custom.pop(key, None)
         if 'options' in custom:
@@ -735,7 +790,7 @@ async def _generate_summary(
     # A repeated or transformed boundary cannot safely identify the history to discard.
     if (
         form_data
-        and task_model_id == model_id
+        and compaction_model_id == model_id
         and has_unique_prefix
         and sum(_message_prefix(message) == boundary_prefix for message in form_data['messages']) == 1
     ):
@@ -754,7 +809,7 @@ async def _generate_summary(
             )
         )
         payload = {
-            'model': task_model_id,
+            'model': compaction_model_id,
             'messages': [*copy.deepcopy(form_data['messages']), {'role': 'user', 'content': prompt}],
             'stream': False,
             'metadata': metadata,
@@ -778,7 +833,7 @@ async def _generate_summary(
 
     prompt = await render_prompt(summary_prompt_template)
     payload = {
-        'model': task_model_id,
+        'model': compaction_model_id,
         'messages': [{'role': 'user', 'content': prompt}],
         'stream': False,
         'metadata': metadata,
@@ -897,6 +952,18 @@ def _estimate_messages_tokens(messages: list[dict]) -> int:
             # Inline data is not part of the file tags sent to the model.
             total += _estimate_tokens(BASE64_DATA_URI_RE.sub('', JSONCodec.dumps(files, ensure_ascii=False)))
     return total
+
+
+def _estimate_output_tokens(output: list | None) -> int:
+    return _estimate_tokens(
+        [
+            {key: value for key, value in item.items() if key not in OUTPUT_METADATA_KEYS}
+            if isinstance(item, dict)
+            else item
+            for item in output or []
+        ]
+        or None
+    )
 
 
 def _estimate_tokens(value: Any) -> int:

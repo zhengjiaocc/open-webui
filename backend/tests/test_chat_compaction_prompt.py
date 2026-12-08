@@ -416,7 +416,7 @@ class ChatCompactionPromptTests(unittest.IsolatedAsyncioTestCase):
                 'add_tether_model': AsyncMock(side_effect=lambda request, user, model, models: models),
                 'Config': SimpleNamespace(
                     get_many=AsyncMock(
-                        return_value={'chat.context_compaction.model': 'global', 'task.model.params': shared}
+                        return_value={'chat.context_compaction.model': 'global', 'system_model.params': shared}
                     )
                 ),
                 'DEFAULT_CONTEXT_COMPACTION_PROMPT': 'DEFAULT',

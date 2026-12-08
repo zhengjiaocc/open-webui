@@ -62,7 +62,6 @@
 		getCurrentDateTime,
 		getFormattedDate,
 		getFormattedTime,
-		getUsageTokenCount,
 		getUserPosition,
 		getUserTimezone,
 		getWeekday,
@@ -90,7 +89,7 @@
 	import ModelSelector from './ModelSelector.svelte';
 	import ModelControls from './MessageInput/ModelControls.svelte';
 
-	import ToolServersModal from './ToolServersModal.svelte';
+	import ConnectorsModal from './ConnectorsModal.svelte';
 	import SkillsModal from './SkillsModal.svelte';
 
 	import RichTextInput from '../common/RichTextInput.svelte';
@@ -128,7 +127,7 @@
 	import Skeleton from './Messages/Skeleton.svelte';
 	import Expand from '../icons/Expand.svelte';
 	import QueuedMessageItem from './MessageInput/QueuedMessageItem.svelte';
-	import TaskList from './Messages/ResponseMessage/TaskList.svelte';
+	import TodoList from './Messages/ResponseMessage/TodoList.svelte';
 	import StatusDetails from './StatusDetails.svelte';
 	import HistoryPreview from './MessageInput/HistoryPreview.svelte';
 	import ContextProgress from './MessageInput/ContextProgress.svelte';
@@ -165,7 +164,7 @@
 	export let stopResponse: Function;
 	export let compactHandler: Function = () => {};
 	export let statusHandler: Function = () => {};
-	export let forkHandler: Function = () => {};
+	export let forkHandler: Function | null = null;
 	export let chatId = '';
 	export let inputId = 'chat-input';
 	export let messagesContainerId = 'messages-container';
@@ -204,7 +203,7 @@
 	);
 
 	export let history;
-	export let taskIds = null;
+	export let runIds = null;
 	export let askUser: AskUserPrompt = {
 		show: false,
 		questions: [],
@@ -216,7 +215,7 @@
 
 	$: isActive =
 		!askUser?.show &&
-		((taskIds && taskIds.length > 0) ||
+		((runIds && runIds.length > 0) ||
 			(history.currentId && history.messages[history.currentId]?.done != true) ||
 			generating);
 	const isActiveStore = writable(false);
@@ -325,7 +324,7 @@
 	export let onQueueEdit: (id: string) => void = () => {};
 	export let onQueueDelete: (id: string) => void = () => {};
 	export let onUpdate: (data?: { file?: any }) => void = () => {};
-	export let chatTasks = [];
+	export let chatTodos = [];
 
 	let inputContent = null;
 
@@ -546,7 +545,7 @@
 
 	export const setText = (text: string = '') => {
 		chatInputElement?.setText(text);
-		if (!$mobile && !$voiceCall) {
+		if (autofocus && !$mobile && !$voiceCall) {
 			focus();
 		}
 	};
@@ -593,6 +592,7 @@
 			estimated_tokens: estimatedTokens,
 			threshold: null,
 			percent: null,
+			breakdown: getContextBreakdown(messages, estimatedTokens),
 			source: 'estimated'
 		};
 	};
@@ -886,6 +886,10 @@
 	$: showMachineSelector =
 		$config?.features?.enable_tool_servers &&
 		(($machines ?? []).some((t) => t.id) || canCreateMachine || !!$selectedMachineId);
+	// Otherwise admins still find Machine in the + menu, which explains how to set one up.
+	$: showMachineMenuItem = showMachineSelector
+		? machineControlsInMenu
+		: $config?.features?.enable_tool_servers && $_user?.role === 'admin';
 
 	let canCreateSkill: boolean = false;
 	$: canCreateSkill = selectedModelIds.every(
@@ -904,10 +908,22 @@
 	let showToolsButton = false;
 	$: showToolsButton = ($tools ?? []).length > 0;
 
+	// Lazy loading lists every skill to native models, so picking skills changes nothing.
 	let showSkillsButton = false;
 	$: showSkillsButton =
-		($skills ?? []).some((skill) => skill.is_active) ||
-		($machineSkills ?? []).some((skill) => skill.is_active);
+		(($skills ?? []).some((skill) => skill.is_active) ||
+			($machineSkills ?? []).some((skill) => skill.is_active)) &&
+		!(
+			$config?.features?.enable_skill_lazy_loading &&
+			canCreateSkill &&
+			selectedModelIds.every(
+				(id) =>
+					(params?.function_calling ||
+						$settings?.params?.function_calling ||
+						($models ?? []).find((model) => model.id === id)?.info?.params?.function_calling) !==
+					'legacy'
+			)
+		);
 
 	let showWebSearchButton = false;
 	$: showWebSearchButton =
@@ -1239,7 +1255,6 @@
 			if (content === null) {
 				fileItem.status = 'error';
 				fileItem.error = $i18n.t('Failed to extract content from the file.');
-				toast.error($i18n.t('Failed to extract content from the file.'));
 				files = files.filter((item) => item?.itemId !== tempItemId);
 				onUpdate({ file: fileItem });
 				return null;
@@ -1324,8 +1339,8 @@
 
 					// If user/settings want compression, pick their preferred size.
 					if (settingsCompression) {
-						width = settings?.imageCompressionSize?.width ?? null;
-						height = settings?.imageCompressionSize?.height ?? null;
+						width = settings?.imageCompressionSize?.width || null;
+						height = settings?.imageCompressionSize?.height || null;
 					}
 
 					// Apply config limits as an upper bound if any
@@ -1343,7 +1358,14 @@
 					return imageUrl;
 				};
 
-				const imageFile = isHeicImage(file) ? await convertHeicToJpeg(file) : file;
+				const imageFile = isHeicImage(file)
+					? await convertHeicToJpeg(file).catch(() => null)
+					: file;
+				if (!imageFile) {
+					toast.error($i18n.t('Failed to read file'));
+					return;
+				}
+
 				let reader = new FileReader();
 
 				reader.onload = async (event) => {
@@ -1464,12 +1486,7 @@
 				);
 				const existing = files.filter((file) => file.type === 'filesystem');
 				const machineId = machineIdOf(existing[0]) ?? machineIdOf(attachments[0]);
-				if (
-					attachments.some(
-						(file) =>
-							machineIdOf(file) !== machineId || (file.session_id && file.session_id !== chatId)
-					)
-				)
+				if (attachments.some((file) => machineIdOf(file) !== machineId))
 					throw new Error($i18n.t('Attached files must belong to this chat and the same machine.'));
 				const additions = attachments.filter(
 					(file, index) =>
@@ -1741,6 +1758,7 @@
 					canComments: () => canComments,
 					canSide: () => canSide,
 					canFork: () =>
+						!!forkHandler &&
 						!!history?.currentId &&
 						!$temporary &&
 						($_user?.role === 'admin' || ($_user?.permissions?.chat?.import ?? true)),
@@ -1759,7 +1777,7 @@
 						chatTabRequest.set({ parentChatId: chatId, prompt: '' });
 						showTabs.set('chat');
 					},
-					onFork: forkHandler,
+					onFork: () => forkHandler?.(),
 					onModel: () => modelSelector?.open(),
 					onCompare: openComparison,
 					onSettings: () => showSettings.set(true),
@@ -1945,7 +1963,7 @@
 	/>
 {/if}
 
-<ToolServersModal
+<ConnectorsModal
 	bind:show={showTools}
 	{selectedToolIds}
 	onConnect={(id) =>
@@ -1978,7 +1996,6 @@
 	bind:value={prompt}
 	bind:inputContent
 	onChange={(content) => {
-		console.log(content);
 		chatInputElement?.setContent(content?.json ?? null);
 	}}
 	onClose={async () => {
@@ -2013,7 +2030,7 @@
 					{/if}
 					{#if autoScroll === false && history?.currentId}
 						<div
-							class=" absolute -top-12 left-0 right-0 flex justify-center z-30 pointer-events-none"
+							class=" absolute -top-12 start-0 end-0 flex justify-center z-30 pointer-events-none"
 						>
 							<button
 								aria-label={$i18n.t('Scroll to bottom')}
@@ -2152,9 +2169,9 @@
 						{/if}
 
 						<!-- Task list display -->
-						{#if isActive && chatTasks.length > 0}
+						{#if isActive && chatTodos.length > 0}
 							<div class="mx-1">
-								<TaskList tasks={chatTasks} />
+								<TodoList todos={chatTodos} />
 							</div>
 						{/if}
 
@@ -2204,8 +2221,9 @@
 										{manualCompactionFailed}
 										contextUsage={$statusContextUsage}
 										queuedCount={messageQueue.length}
-										taskCount={chatTasks.length}
+										todoCount={chatTodos.length}
 										{chatId}
+										showContextDetails={false}
 									/>
 								</div>
 							</div>
@@ -2223,15 +2241,15 @@
 								: ''} {disabled && !isActive
 								? 'opacity-60'
 								: ''} transition px-0.5 bg-base-0/80 dark:bg-[color-mix(in_oklab,var(--color-base-850)_55%,var(--color-base-900))]/90 backdrop-blur-md dark:text-base-100"
-							dir={$settings?.chatDirection ?? 'auto'}
+							dir={$settings?.chatDirection === 'auto' ? undefined : $settings?.chatDirection}
 						>
 							{#if atSelectedModel !== undefined}
-								<div class="px-2.5 pt-2.5 text-left w-full flex flex-col z-10">
+								<div class="px-2.5 pt-2.5 text-start w-full flex flex-col z-10">
 									<div class="flex items-center justify-between w-full">
-										<div class="pl-[0.0625rem] flex items-center gap-2 text-sm dark:text-base-500">
+										<div class="ps-[0.0625rem] flex items-center gap-2 text-sm dark:text-base-500">
 											<img
 												alt={$i18n.t('model profile')}
-												class="size-3.5 max-w-[1.75rem] object-cover rounded-full"
+												class="size-3.5 max-w-[1.75rem] object-cover rounded"
 												src={`${WEBUI_API_BASE_URL}/models/model/profile/image?id=${($models ?? []).find((model) => model.id === atSelectedModel.id).id}&lang=${$i18n.language}&v=${($models ?? []).find((model) => model.id === atSelectedModel.id)?.info?.updated_at}`}
 											/>
 											<div class="translate-y-[0.5px]">
@@ -2244,6 +2262,7 @@
 												aria-label={$i18n.t('Remove Selected Model')}
 												on:click={() => {
 													atSelectedModel = undefined;
+													focus();
 												}}
 											>
 												<XMark />
@@ -2254,10 +2273,7 @@
 							{/if}
 
 							{#if files.length > 0}
-								<div
-									class="mx-2 mt-2 pb-1 flex items-center flex-wrap gap-1.5"
-									dir={$settings?.chatDirection ?? 'auto'}
-								>
+								<div class="mx-2 mt-2 pb-1 flex items-center flex-wrap gap-1.5">
 									{#each files as file, fileIdx}
 										{#if file.type === 'image' || isRasterImageContentType(file?.content_type)}
 											{@const fileUrl =
@@ -2273,7 +2289,7 @@
 													/>
 													{#if selectedModelIds.length !== visionCapableModels.length}
 														<Tooltip
-															className=" absolute top-1 left-1"
+															className=" absolute top-1 start-1"
 															content={$i18n.t('{{ models }}', {
 																models: selectedModelIds
 																	.filter((id) => !visionCapableModels.includes(id))
@@ -2296,7 +2312,7 @@
 														</Tooltip>
 													{/if}
 												</div>
-												<div class=" absolute -top-1 -right-1">
+												<div class=" absolute -top-1 -end-1">
 													<button
 														class=" bg-base-0 text-base-1000 border border-base-0 rounded-full {($settings?.highContrastMode ??
 														false)
@@ -2307,6 +2323,7 @@
 														on:click={() => {
 															files.splice(fileIdx, 1);
 															files = files;
+															focus();
 														}}
 													>
 														<svg
@@ -2344,6 +2361,7 @@
 													// Remove from UI state
 													files.splice(fileIdx, 1);
 													files = files;
+													focus();
 												}}
 												on:click={() => {
 													console.log(file);
@@ -2358,7 +2376,7 @@
 								{#if prompt.split('\n').length > 2}
 									<button
 										type="button"
-										class="absolute top-2.5 right-3 z-20 p-1 rounded-lg hover:bg-base-100/50 dark:hover:bg-base-800/50"
+										class="absolute top-2.5 end-3 z-20 p-1 rounded-lg hover:bg-base-100/50 dark:hover:bg-base-800/50"
 										aria-label={$i18n.t('Expand input')}
 										on:click={() => {
 											showInputModal = true;
@@ -2443,6 +2461,7 @@
 													}}
 													on:keydown={async (e) => {
 														e = e.detail.event;
+														if (e.isComposing || e.keyCode === 229) return;
 
 														const isCtrlPressed = e.ctrlKey || e.metaKey; // metaKey is for Cmd key on Mac
 														const suggestionsContainerElement =
@@ -2644,7 +2663,7 @@
 										onClose={async () => {
 											await tick();
 
-											if (!$mobile) {
+											if (!$mobile && document.activeElement === document.body) {
 												const chatInput = document.getElementById(inputId);
 												chatInput?.focus();
 											}
@@ -2660,7 +2679,10 @@
 										</button>
 
 										<svelte:fragment slot="terminal">
-											{#if showMachineSelector && machineControlsInMenu}
+											{#if showMachineMenuItem}
+												{#if inputMenuTab === ''}
+													<div class="h-px mx-1 my-1 bg-base-100 dark:bg-base-800"></div>
+												{/if}
 												<MachineMenu
 													{selectedMachineId}
 													modelId={selectedModels[0] ?? null}
@@ -2668,11 +2690,8 @@
 													bind:tab={inputMenuTab}
 													{chatId}
 													bind:machineContext
-													disabled={isActive || !machineSelectionEnabled}
+													locked={isActive || !machineSelectionEnabled}
 												/>
-												{#if inputMenuTab === ''}
-													<div class="h-px mx-1 my-1 bg-base-100 dark:bg-base-800"></div>
-												{/if}
 											{/if}
 										</svelte:fragment>
 
@@ -2680,6 +2699,7 @@
 										<svelte:fragment slot="integrations">
 											{#if showWebSearchButton || showImageGenerationButton || showVideoGenerationButton || showCodeInterpreterButton || showToolsButton || showSkillsButton || (toggleFilters && toggleFilters.length > 0)}
 												<IntegrationsMenu
+													divider={!showMachineMenuItem}
 													{selectedMachineId}
 													{machineSkills}
 													bind:show={showInputMenu}
@@ -2690,6 +2710,7 @@
 													{showImageGenerationButton}
 													{showVideoGenerationButton}
 													{showCodeInterpreterButton}
+													{showSkillsButton}
 													bind:selectedToolIds
 													bind:selectedSkillIds
 													bind:selectedFilterIds
@@ -2754,7 +2775,7 @@
 									class="flex flex-initial items-center min-w-0 overflow-x-auto scrollbar-none"
 								>
 									{#if selectedModelIds.length === 1 && ($models ?? []).find((m) => m.id === selectedModelIds[0])?.has_user_valves && ($_user?.role === 'admin' || ($_user?.permissions?.chat?.valves ?? true))}
-										<div class="ml-1 flex gap-1.5 shrink-0">
+										<div class="ms-1 flex gap-1.5 shrink-0">
 											<Tooltip content={$i18n.t('Valves')} placement="top">
 												<button
 													type="button"
@@ -2773,7 +2794,7 @@
 										</div>
 									{/if}
 
-									<div class="ml-1 flex gap-1.5 shrink-0">
+									<div class="ms-1 flex gap-1.5 shrink-0">
 										{#if showInputSelections && (selectedToolIds ?? []).length > 0 && $visibleControls['chat.selected_tools']}
 											<Tooltip
 												content={$i18n.t('{{COUNT}} Available Tools', {
@@ -2797,7 +2818,7 @@
 											</Tooltip>
 										{/if}
 
-										{#if showInputSelections && (selectedSkillIds ?? []).length > 0 && $visibleControls['chat.selected_skills']}
+										{#if showInputSelections && showSkillsButton && (selectedSkillIds ?? []).length > 0 && $visibleControls['chat.selected_skills']}
 											<Tooltip
 												content={$i18n.t('{{COUNT}} Available Skills', {
 													COUNT: (selectedSkillIds ?? []).length
@@ -2981,7 +3002,7 @@
 													bind:show={showMachineMenu}
 													{chatId}
 													bind:machineContext
-													disabled={isActive || !machineSelectionEnabled}
+													locked={isActive || !machineSelectionEnabled}
 												/>
 											</div>
 										{/if}
@@ -3060,7 +3081,7 @@
 														id={inputId === 'chat-input'
 															? 'voice-input-button'
 															: `${inputId}-voice-input-button`}
-														class=" text-base-600 dark:text-base-300 hover:text-base-700 dark:hover:text-base-200 transition rounded-full p-1.5 self-center mr-0.5"
+														class=" text-base-600 dark:text-base-300 hover:text-base-700 dark:hover:text-base-200 transition rounded-full p-1.5 self-center me-0.5"
 														type="button"
 														on:click={async () => {
 															try {

@@ -71,7 +71,7 @@ jobs:
         run: bash scripts/docker-smoke-test.sh open-webui-local:ci
 
       - name: Publish tested image to Alibaba Cloud
-        if: github.event_name != 'pull_request' && github.repository == 'zhengjiaocc/open-webui'
+        if: github.ref == 'refs/heads/main' && github.repository == 'zhengjiaocc/open-webui'
         timeout-minutes: 32
         env:
           REGISTRY_USER: ${{ secrets.ALIYUN_REGISTRY_USER }}
@@ -94,7 +94,7 @@ jobs:
           retention-days: 1
 
   deploy:
-    if: github.event_name != 'pull_request' && github.repository == 'zhengjiaocc/open-webui'
+    if: github.ref == 'refs/heads/main' && github.repository == 'zhengjiaocc/open-webui'
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 30
