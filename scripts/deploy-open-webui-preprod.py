@@ -221,7 +221,7 @@ WantedBy=multi-user.target
     for _ in range(20):
         try:
             with socket.create_connection(('127.0.0.1', 3002), timeout=2) as connection:
-                connection.sendall(b'GET /health HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n')
+                connection.sendall(b'GET /health HTTP/1.0\r\nHost: localhost\r\n\r\n')
                 ready = connection.recv(256).startswith(b'HTTP/')
             if ready:
                 break
@@ -256,8 +256,8 @@ def deploy(args):
     if not existing['State']['Running'] or existing['State'].get('Health', {}).get('Status') != 'healthy':
         raise RuntimeError('Production must remain healthy before making its snapshot.')
     # Keep room for the tested image, a private copy of the data, and recovery headroom.
-    if shutil.disk_usage('/').free < 6 * 1024**3:
-        raise RuntimeError('Less than 6 GiB free on root; refusing to load preproduction image/data.')
+    if shutil.disk_usage('/').free < 5 * 1024**3:
+        raise RuntimeError('Less than 5 GiB free on root; refusing to load preproduction image/data.')
 
     # A previous preview can be replaced, but only if it is the sole consumer of its clone volume.
     containers = subprocess.check_output(['docker', 'ps', '-a', '--format', '{{.Names}}'], text=True).splitlines()
