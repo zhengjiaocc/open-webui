@@ -241,13 +241,17 @@ def deploy(args):
         encoding='utf-8',
     )
     env_path.chmod(0o600)
-    if (
-        PREPROD_NETWORK
-        not in subprocess.check_output(
-            ['docker', 'network', 'ls', '-q', '--filter', f'name=^{PREPROD_NETWORK}$'], text=True
-        ).splitlines()
-    ):
+    network_ids = subprocess.check_output(
+        ['docker', 'network', 'ls', '-q', '--filter', f'name={PREPROD_NETWORK}'], text=True
+    ).splitlines()
+    if not network_ids:
         run(['docker', 'network', 'create', '--internal', PREPROD_NETWORK], stdout=subprocess.DEVNULL)
+    elif len(network_ids) != 1:
+        raise RuntimeError('Multiple similarly named preproduction networks; refusing to guess.')
+    else:
+        existing_network = inspect('network', PREPROD_NETWORK)
+        if existing_network.get('Name') != PREPROD_NETWORK or not existing_network.get('Internal'):
+            raise RuntimeError('Existing preproduction network is not the expected internal network.')
     try:
         run(
             [
