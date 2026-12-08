@@ -45,6 +45,11 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3.12.0
 
+      - name: Set up Python for regression tests
+        uses: actions/setup-python@v6.3.0
+        with:
+          python-version: '3.12'
+
       - name: Run DeepSeek compaction regression tests
         run: |
           python3 backend/tests/test_deepseek_compaction.py
@@ -54,7 +59,7 @@ jobs:
           python3 backend/tests/test_context_usage_merge.py
           python3 backend/tests/test_request_history.py
           python3 backend/tests/test_partial_message_branch.py
-          python3 -m pip install fastapi sqlalchemy aiosqlite
+          python3 -m pip install fastapi==0.163.2 'sqlalchemy[asyncio]==2.0.50' aiosqlite==0.22.1
           python3 backend/tests/test_important_chat_protection.py
           python3 scripts/test_deploy_open_webui.py
           python3 scripts/test_publish_docker_image.py

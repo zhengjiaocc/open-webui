@@ -8,6 +8,7 @@ workflows:
         - 'actions/setup-python@v6.3.0'
     '.github/workflows/docker.yaml':
         - 'actions/checkout@v5.1.0'
+        - 'actions/setup-python@v6.3.0'
         - 'actions/upload-artifact@v4.6.2'
         - 'docker/build-push-action@v6.19.2'
         - 'docker/setup-buildx-action@v3.12.0'

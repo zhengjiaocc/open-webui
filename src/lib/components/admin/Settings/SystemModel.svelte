@@ -99,7 +99,24 @@
 	let baseModels: any[] = [];
 
 	let models: any[] | null = null;
-	$: modelOptions = models ?? [];
+	const modelTagNames = (model: {
+		tags?: (string | { name: string })[];
+		info?: { meta?: { tags?: (string | { name: string })[] } };
+		meta?: { tags?: (string | { name: string })[] };
+	}) =>
+		Array.from(
+			new Set(
+				[...(model.tags ?? []), ...(model.info?.meta?.tags ?? []), ...(model.meta?.tags ?? [])]
+					.map((tag) => (typeof tag === 'string' ? tag : tag?.name))
+					.filter((tag): tag is string => typeof tag === 'string' && Boolean(tag.trim()))
+			)
+		);
+	$: modelOptions = (models ?? []).map((model) => ({
+		...model,
+		selectionLabel: [model.name || model.id, ...modelTagNames(model).map((tag) => `[${tag}]`)].join(
+			' '
+		)
+	}));
 	const normalizeModelSelection = (modelId: string | null | undefined) => {
 		if (!modelId) {
 			return '';
@@ -196,7 +213,7 @@
 			<option value="" selected>{$i18n.t('Default')}</option>
 			{#each modelOptions as model}
 				<option value={model.id} class="bg-base-100 dark:bg-base-700">
-					{model.name}
+					{model.selectionLabel}
 					{model?.connection_type === 'local' ? `(${$i18n.t('Local')})` : ''}
 				</option>
 			{/each}
@@ -242,7 +259,7 @@
 								<option value="" selected>{$i18n.t('Current Model')}</option>
 								{#each modelOptions as model}
 									<option value={model.id} class="bg-base-100 dark:bg-base-700">
-										{model.name}
+										{model.selectionLabel}
 										{model?.connection_type === 'local' ? `(${$i18n.t('Local')})` : ''}
 									</option>
 								{/each}
@@ -267,7 +284,7 @@
 								<option value="" selected>{$i18n.t('Current Model')}</option>
 								{#each modelOptions as model}
 									<option value={model.id} class="bg-base-100 dark:bg-base-700">
-										{model.name}
+										{model.selectionLabel}
 										{model?.connection_type === 'local' ? `(${$i18n.t('Local')})` : ''}
 									</option>
 								{/each}
