@@ -14,6 +14,11 @@ on:
         required: false
         type: boolean
         default: false
+      publish_test_image:
+        description: Publish this tested commit to Alibaba Cloud with its immutable SHA tag
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -71,11 +76,12 @@ jobs:
         run: bash scripts/docker-smoke-test.sh open-webui-local:ci
 
       - name: Publish tested image to Alibaba Cloud
-        if: github.ref == 'refs/heads/main' && github.repository == 'zhengjiaocc/open-webui'
+        if: github.repository == 'zhengjiaocc/open-webui' && (github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && inputs.publish_test_image))
         timeout-minutes: 32
         env:
           REGISTRY_USER: ${{ secrets.ALIYUN_REGISTRY_USER }}
           REGISTRY_PASSWORD: ${{ secrets.ALIYUN_REGISTRY_PASSWORD }}
+          PUBLISH_LATEST: ${{ github.ref == 'refs/heads/main' }}
         run: python3 scripts/publish-docker-image.py
 
       - name: Export image

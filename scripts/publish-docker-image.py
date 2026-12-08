@@ -27,7 +27,8 @@ def main():
     user = os.environ['REGISTRY_USER']
     try:
         retry(['docker', 'login', registry, '--username', user, '--password-stdin'], timeout=30, input=password)
-        for tag in (sha, 'latest'):
+        tags = (sha, 'latest') if os.environ.get('PUBLISH_LATEST', 'true').lower() == 'true' else (sha,)
+        for tag in tags:
             target = f'{image}:{tag}'
             subprocess.run(['docker', 'tag', 'open-webui-local:ci', target], check=True, timeout=30)
             # Publish the immutable deployment tag first. Never advance latest if that fails.
