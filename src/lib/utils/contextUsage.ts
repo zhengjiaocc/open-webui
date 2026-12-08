@@ -1,10 +1,17 @@
+import { getUsageTokenCount } from '$lib/utils';
+
+export type ContextBreakdown = { system: number; tools: number; summary: number };
+
 export type ContextMessage = {
+	contextSummaryReplyId?: string | null;
+	contextBreakdown?: ContextBreakdown;
+	error?: unknown;
 	id?: string;
 	role?: string;
 	done?: boolean;
 	timestamp?: number;
-	contextSummary?: string;
-	context_summary?: string;
+	contextSummary?: string | null;
+	context_summary?: string | null;
 	content?: unknown;
 	output?: unknown[];
 	tool_calls?: unknown;

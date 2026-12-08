@@ -62,6 +62,7 @@
 
 	let showFullMessages = false;
 	let show = false;
+	let dropdown: Dropdown;
 	let important = false;
 	let importanceBusy = false;
 	let importanceLoaded = false;

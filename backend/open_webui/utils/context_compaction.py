@@ -183,7 +183,7 @@ async def compact_messages(
     # Only whole-turn user boundaries correspond to persisted chat checkpoints.
     checkpoint_meta = None
     if checkpoint.get('role') == 'user' and is_saved_chat_id(chat_id) and checkpoint_message_id:
-        checkpoint_meta = await _save_compaction_checkpoint(chat_id, checkpoint_message_id, new_summary, snapshot)
+        checkpoint_meta = await _save_compaction_checkpoint(chat_id, checkpoint_message_id, new_summary, snapshot, reply_id)
 
     log.info(
         'Compacted chat context for chat=%s checkpoint=%s response=%s dropped=%d kept=%d summary_chars=%d',
@@ -205,6 +205,7 @@ async def compact_messages(
                 'data': {
                     'checkpoint_message_id': checkpoint.get('id'),
                     'context_summary': new_summary,
+                    'context_summary_reply_id': reply_id,
                     'context_compactions': (checkpoint_meta or {}).get('contextCompactions'),
                 },
             }
@@ -314,7 +315,9 @@ def _compaction_snapshot(global_template: str, params: dict, model_id: str) -> d
     }
 
 
-async def _save_compaction_checkpoint(chat_id: str, message_id: str, summary: str, snapshot: dict):
+async def _save_compaction_checkpoint(
+    chat_id: str, message_id: str, summary: str, snapshot: dict, reply_id: str | None = None
+):
     # Preserve every future run even when the same checkpoint is summarized again.
     messages = await Chats.get_messages_map_by_chat_id(chat_id) or {}
     message = messages.get(message_id) or {}
@@ -326,7 +329,7 @@ async def _save_compaction_checkpoint(chat_id: str, message_id: str, summary: st
     records.append({'summary': summary, 'compaction': dict(snapshot)})
     meta['contextCompactions'] = records
     await Chats.upsert_message_to_chat_by_id_and_message_id(
-        chat_id, message_id, {'contextSummary': summary, 'meta': meta}, touch=False
+        chat_id, message_id, {'contextSummary': summary, 'contextSummaryReplyId': reply_id, 'meta': meta}, touch=False
     )
     return meta
 

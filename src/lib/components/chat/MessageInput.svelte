@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { resolveMachineTarget } from '$lib/apis/machines';
 	import type { MachineContext } from '$lib/types';
-	import { estimateContextTokens } from '$lib/utils/contextUsage';
+	import { estimateContextTokens, getContextBreakdown } from '$lib/utils/contextUsage';
+	import { getUsageTokenCount } from '$lib/utils';
 	import { resolveLocalizedFunction } from '$lib/utils/localizedContent';
 	import { functions as localizedFunctions } from '$lib/stores';
 	import DOMPurify from 'dompurify';

@@ -94,6 +94,7 @@ from open_webui.utils.context_compaction import (
     apply_summary_checkpoint,
     compact_messages,
     compaction_error,
+    estimate_context_breakdown,
     split_messages,
 )
 from open_webui.utils.request_history import mark_history_turns
@@ -2473,6 +2474,8 @@ async def process_chat_payload(request, form_data, user, metadata, model):
                                 if f.get('url')
                             ],
                         ]
+
+            await apply_message_user_access(db_messages, user)
 
     mark_history_turns(form_data.get('messages', []), metadata)
 
@@ -6981,7 +6984,7 @@ async def streaming_chat_response_handler(response, ctx):
                         },
                     )
 
-                await clear_response_stream(request.app.state.redis, response_stream_task_id)
+                await clear_response_stream(request.app.state.redis, response_stream_run_id)
                 if failure := metadata.get('context_compaction_failed'):
                     data['error'] = {'content': failure}
                     await publish_chat_failed_event(request, user, metadata, failure['message'])

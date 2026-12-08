@@ -8,11 +8,41 @@ import {
 	estimateMessagesTokens,
 	estimateTokens,
 	getActiveContext,
+	getContextBreakdown,
+	estimateRequestTokens,
 	getCompactionHistory,
 	getCompactionState
 } from './contextUsage';
 
 const usage = (value?: Record<string, unknown>) => Number(value?.total_tokens ?? 0);
+
+describe('upstream context breakdown after compaction', () => {
+	it('discards pre-summary usage until the saved reply boundary', () => {
+		const messages = [
+			{
+				id: 'u',
+				role: 'user',
+				content: 'retained',
+				contextSummary: 'summary',
+				contextSummaryReplyId: 'a'
+			},
+			{
+				id: 'a',
+				role: 'assistant',
+				content: 'reply',
+				usage: { total_tokens: 90000 },
+				contextBreakdown: { system: 20, tools: 10, summary: 5 }
+			},
+			{ id: 'next', role: 'user', content: 'new question' }
+		];
+		const before = JSON.stringify(messages);
+		expect(estimateRequestTokens(messages, 'system')).toBeLessThan(100);
+		const parts = getContextBreakdown(messages, 1000)!;
+		expect(Object.values(parts).reduce((sum, value) => sum + value, 0)).toBe(1000);
+		expect(parts.summary).toBeGreaterThan(0);
+		expect(JSON.stringify(messages)).toBe(before);
+	});
+});
 
 describe('history carried by the next message', () => {
 	it('reads actual counts only from the selected response', () => {

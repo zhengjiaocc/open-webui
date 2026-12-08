@@ -253,15 +253,11 @@ async def add_active_state_to_chat_list(
     important_ids = {
         chat['id'] for chat in await Chats.get_important_chats(chat_ids=[chat.id for chat in chat_list], db=db)
     }
-    pending_approval_ids = await ChatMessages.get_chat_ids_with_pending_approval([chat.id for chat in chat_list], db=db)
+    in_progress_chats = await ChatMessages.get_in_progress_chats([chat.id for chat in chat_list], db=db)
     for chat in chat_list:
         chat.important = chat.id in important_ids
-        chat.pending_approval = chat.id in pending_approval_ids
-        chat.active = False
-        if not await has_active_tasks(request.app.state.redis, chat.id):
-            continue
-
-        chat.active = await ChatMessages.has_unfinished_assistant_by_chat_id(chat.id, db=db)
+        chat.pending_approval = in_progress_chats.get(chat.id, False)
+        chat.active = chat.id in in_progress_chats and await has_active_runs(request.app.state.redis, chat.id)
 
     return chat_list
 

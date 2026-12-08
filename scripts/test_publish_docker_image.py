@@ -33,7 +33,7 @@ class PublishTests(unittest.TestCase):
         self.assertEqual([call.kwargs['input'] for call in run.call_args_list], ['secret-test-password'] * 2)
         self.assertNotIn('secret-test-password', str(output.call_args_list))
 
-    def exercise_publish(self, fail_push=False):
+    def exercise_publish(self, fail_push=False, publish_latest=True):
         commands = []
 
         def run(command, **kwargs):
@@ -47,6 +47,7 @@ class PublishTests(unittest.TestCase):
             'GITHUB_SHA': 'test-sha',
             'REGISTRY_USER': 'test-user',
             'REGISTRY_PASSWORD': 'test-password',
+            'PUBLISH_LATEST': str(publish_latest).lower(),
         }
         with patch.dict(os.environ, env), patch.object(publish.subprocess, 'run', side_effect=run):
             with patch.object(publish.time, 'sleep'):
@@ -70,6 +71,14 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(len([cmd for cmd in commands if cmd[1] == 'push']), 3)
         self.assertFalse(any(':latest' in part for cmd in commands for part in cmd))
         self.assertEqual(commands[-1], ['docker', 'logout', 'registry.test'])
+
+    def test_preproduction_never_advances_latest(self):
+        commands = self.exercise_publish(publish_latest=False)
+        self.assertEqual(
+            [cmd[2] for cmd in commands if cmd[1] == 'push'],
+            ['registry.test/test/image:test-sha'],
+        )
+        self.assertFalse(any(':latest' in part for cmd in commands for part in cmd))
 
 
 if __name__ == '__main__':

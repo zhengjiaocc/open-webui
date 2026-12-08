@@ -260,8 +260,10 @@ class ChatCompactionPromptTests(unittest.IsolatedAsyncioTestCase):
         self.chats.upsert_message_to_chat_by_id_and_message_id.side_effect = save
         first = self.ns['_compaction_snapshot']('', {'compact_prompt_template': 'FIRST'}, 'model-a')
         second = self.ns['_compaction_snapshot']('SECOND', {}, 'model-b')
-        await self.ns['_save_compaction_checkpoint']('chat', 'u', 'summary one', first)
+        await self.ns['_save_compaction_checkpoint']('chat', 'u', 'summary one', first, 'previous-reply')
+        self.assertEqual(messages['u']['contextSummaryReplyId'], 'previous-reply')
         await self.ns['_save_compaction_checkpoint']('chat', 'u', 'summary two', second)
+        self.assertIsNone(messages['u']['contextSummaryReplyId'])
         records = messages['u']['meta']['contextCompactions']
         self.assertEqual(len(records), 3)
         self.assertNotIn('compaction', records[0])

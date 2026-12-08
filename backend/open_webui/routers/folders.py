@@ -805,7 +805,7 @@ async def get_shared_folder_chats(
     important_ids = {
         item['id'] for item in await Chats.get_important_chats(chat_ids=[chat['id'] for chat in chats], db=db)
     }
-    pending_approval_ids = await ChatMessages.get_chat_ids_with_pending_approval([chat['id'] for chat in chats], db=db)
+    in_progress_chats = await ChatMessages.get_in_progress_chats([chat['id'] for chat in chats], db=db)
     for chat in chats:
         chat['important'] = chat['id'] in important_ids
         uid = chat['user_id']
@@ -1154,6 +1154,9 @@ async def delete_folder_by_id(
         require_important_chat_confirmation(
             request, await Chats.get_important_chats(user_id=folder_owner_id, folder_ids=folder_ids, db=db)
         )
+
+    # Folder-scoped tasks must be removed even when its chats are preserved.
+    await Tasks.delete_tasks_by_folder_ids(folder_ids, db=db)
 
     folders = []
     folders.append(folder)

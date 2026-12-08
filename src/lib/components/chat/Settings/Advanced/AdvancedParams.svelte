@@ -18,6 +18,7 @@
 	export let admin = false;
 	// Allows parameters outside the built-in list (saved to params.custom_params).
 	export let custom = false;
+	export let compaction = false;
 	export let layout: 'stack' | 'grid' = 'stack';
 
 	export let params: any = {};
@@ -544,157 +545,166 @@
 		? 'grid grid-cols-1 gap-x-5 gap-y-1 pb-safe-bottom text-xs text-base-900 dark:text-base-100 sm:grid-cols-2 lg:grid-cols-3'
 		: 'space-y-1 pb-safe-bottom text-xs text-base-900 dark:text-base-100'}
 >
-	<!-- Open WebUI's own settings are always listed. -->
-	<div>
-		{@render defaultRow(
-			$i18n.t('settings.personal.general.parameters.streamChatResponse.label'),
-			$i18n.t('settings.personal.general.parameters.streamChatResponse.description'),
-			params?.stream_response === true
-				? $i18n.t('On')
-				: params?.stream_response === false
-					? $i18n.t('Off')
-					: $i18n.t('Default'),
-			() =>
-				setParam(
-					'stream_response',
-					(params?.stream_response ?? null) === null ? true : params.stream_response ? false : null
-				)
-		)}
-	</div>
-
-	{#if admin}
+	{#if !compaction}
 		<div>
 			{@render defaultRow(
-				$i18n.t('settings.personal.general.parameters.streamDeltaChunkSize.label'),
-				$i18n.t('settings.personal.general.parameters.streamDeltaChunkSize.description'),
-				(params?.stream_delta_chunk_size ?? null) === null ? $i18n.t('Default') : $i18n.t('Custom'),
+				$i18n.t('settings.personal.general.parameters.streamChatResponse.label'),
+				$i18n.t('settings.personal.general.parameters.streamChatResponse.description'),
+				params?.stream_response === true
+					? $i18n.t('On')
+					: params?.stream_response === false
+						? $i18n.t('Off')
+						: $i18n.t('Default'),
 				() =>
 					setParam(
-						'stream_delta_chunk_size',
-						(params?.stream_delta_chunk_size ?? null) === null ? 1 : null
-					)
-			)}
-			{#if (params?.stream_delta_chunk_size ?? null) !== null}
-				{@render rangeParam({
-					key: 'stream_delta_chunk_size',
-					label: $i18n.t('settings.personal.general.parameters.streamDeltaChunkSize.label'),
-					tip: '',
-					kind: 'number',
-					initial: 1,
-					min: 1,
-					max: 128,
-					rangeStep: 1,
-					step: 1,
-					open: true
-				})}
-			{/if}
-		</div>
-	{/if}
-
-	{#if admin && $config?.features?.enable_context_compaction}
-		<div>
-			{@render defaultRow(
-				$i18n.t('settings.personal.general.parameters.contextCompactionThreshold.label'),
-				$i18n.t('settings.personal.general.parameters.contextCompactionThreshold.description'),
-				(params?.compact_token_threshold ?? null) === null ? $i18n.t('Default') : $i18n.t('Custom'),
-				() =>
-					setParam(
-						'compact_token_threshold',
-						(params?.compact_token_threshold ?? null) === null ? 80000 : null
-					)
-			)}
-			{#if (params?.compact_token_threshold ?? null) !== null}
-				<div class="flex mt-0.5 space-x-2">
-					<input
-						class={inputClass}
-						type="number"
-						min="1"
-						step="1"
-						placeholder={$i18n.t('Enter token threshold')}
-						aria-label={$i18n.t(
-							'settings.personal.general.parameters.contextCompactionThreshold.label'
-						)}
-						value={params.compact_token_threshold}
-						on:change={(event) => setNumber('compact_token_threshold', event)}
-					/>
-				</div>
-			{/if}
-		</div>
-	{/if}
-
-	<div>
-		{@render defaultRow(
-			$i18n.t('settings.personal.general.parameters.functionCalling.label'),
-			$i18n.t('settings.personal.general.parameters.functionCalling.description'),
-			params?.function_calling === 'native'
-				? $i18n.t('Native')
-				: params?.function_calling === 'legacy'
-					? $i18n.t('Legacy')
-					: $i18n.t('Default'),
-			() =>
-				setParam(
-					'function_calling',
-					(params?.function_calling ?? null) === null
-						? 'native'
-						: params.function_calling === 'native'
-							? 'legacy'
-							: null
-				)
-		)}
-	</div>
-
-	<div>
-		{@render defaultRow(
-			$i18n.t('settings.personal.general.parameters.reasoningTags.label'),
-			$i18n.t('settings.personal.general.parameters.reasoningTags.description'),
-			(params?.reasoning_tags ?? null) === null
-				? $i18n.t('Default')
-				: params.reasoning_tags === true
-					? $i18n.t('Enabled')
-					: params.reasoning_tags === false
-						? $i18n.t('Disabled')
-						: $i18n.t('Custom'),
-			() =>
-				setParam(
-					'reasoning_tags',
-					(params?.reasoning_tags ?? null) === null
-						? ['', '']
-						: Array.isArray(params.reasoning_tags)
+						'stream_response',
+						(params?.stream_response ?? null) === null
 							? true
-							: params.reasoning_tags === true
+							: params.stream_response
 								? false
 								: null
-				)
-		)}
-		{#if Array.isArray(params?.reasoning_tags) && params.reasoning_tags.length === 2}
-			<div class="flex mt-0.5 space-x-2">
-				<div class=" flex-1">
-					<input
-						class={inputClass}
-						type="text"
-						aria-label={$i18n.t('Start Tag')}
-						placeholder={$i18n.t('Start Tag')}
-						value={params.reasoning_tags[0]}
-						on:change={(event) =>
-							setParam('reasoning_tags', [event.currentTarget.value, params.reasoning_tags[1]])}
-						autocomplete="off"
-					/>
-				</div>
-				<div class=" flex-1">
-					<input
-						class={inputClass}
-						type="text"
-						aria-label={$i18n.t('End Tag')}
-						placeholder={$i18n.t('End Tag')}
-						value={params.reasoning_tags[1]}
-						on:change={(event) =>
-							setParam('reasoning_tags', [params.reasoning_tags[0], event.currentTarget.value])}
-						autocomplete="off"
-					/>
-				</div>
+					)
+			)}
+		</div>
+
+		{#if admin}
+			<div>
+				{@render defaultRow(
+					$i18n.t('settings.personal.general.parameters.streamDeltaChunkSize.label'),
+					$i18n.t('settings.personal.general.parameters.streamDeltaChunkSize.description'),
+					(params?.stream_delta_chunk_size ?? null) === null
+						? $i18n.t('Default')
+						: $i18n.t('Custom'),
+					() =>
+						setParam(
+							'stream_delta_chunk_size',
+							(params?.stream_delta_chunk_size ?? null) === null ? 1 : null
+						)
+				)}
+				{#if (params?.stream_delta_chunk_size ?? null) !== null}
+					{@render rangeParam({
+						key: 'stream_delta_chunk_size',
+						label: $i18n.t('settings.personal.general.parameters.streamDeltaChunkSize.label'),
+						tip: '',
+						kind: 'number',
+						initial: 1,
+						min: 1,
+						max: 128,
+						rangeStep: 1,
+						step: 1,
+						open: true
+					})}
+				{/if}
 			</div>
 		{/if}
-	</div>
+
+		{#if admin && $config?.features?.enable_context_compaction}
+			<div>
+				{@render defaultRow(
+					$i18n.t('settings.personal.general.parameters.contextCompactionThreshold.label'),
+					$i18n.t('settings.personal.general.parameters.contextCompactionThreshold.description'),
+					(params?.compact_token_threshold ?? null) === null
+						? $i18n.t('Default')
+						: $i18n.t('Custom'),
+					() =>
+						setParam(
+							'compact_token_threshold',
+							(params?.compact_token_threshold ?? null) === null ? 80000 : null
+						)
+				)}
+				{#if (params?.compact_token_threshold ?? null) !== null}
+					<div class="flex mt-0.5 space-x-2">
+						<input
+							class={inputClass}
+							type="number"
+							min="1"
+							step="1"
+							placeholder={$i18n.t('Enter token threshold')}
+							aria-label={$i18n.t(
+								'settings.personal.general.parameters.contextCompactionThreshold.label'
+							)}
+							value={params.compact_token_threshold}
+							on:change={(event) => setNumber('compact_token_threshold', event)}
+						/>
+					</div>
+				{/if}
+			</div>
+		{/if}
+
+		<div>
+			{@render defaultRow(
+				$i18n.t('settings.personal.general.parameters.functionCalling.label'),
+				$i18n.t('settings.personal.general.parameters.functionCalling.description'),
+				params?.function_calling === 'native'
+					? $i18n.t('Native')
+					: params?.function_calling === 'legacy'
+						? $i18n.t('Legacy')
+						: $i18n.t('Default'),
+				() =>
+					setParam(
+						'function_calling',
+						(params?.function_calling ?? null) === null
+							? 'native'
+							: params.function_calling === 'native'
+								? 'legacy'
+								: null
+					)
+			)}
+		</div>
+
+		<div>
+			{@render defaultRow(
+				$i18n.t('settings.personal.general.parameters.reasoningTags.label'),
+				$i18n.t('settings.personal.general.parameters.reasoningTags.description'),
+				(params?.reasoning_tags ?? null) === null
+					? $i18n.t('Default')
+					: params.reasoning_tags === true
+						? $i18n.t('Enabled')
+						: params.reasoning_tags === false
+							? $i18n.t('Disabled')
+							: $i18n.t('Custom'),
+				() =>
+					setParam(
+						'reasoning_tags',
+						(params?.reasoning_tags ?? null) === null
+							? ['', '']
+							: Array.isArray(params.reasoning_tags)
+								? true
+								: params.reasoning_tags === true
+									? false
+									: null
+					)
+			)}
+			{#if Array.isArray(params?.reasoning_tags) && params.reasoning_tags.length === 2}
+				<div class="flex mt-0.5 space-x-2">
+					<div class=" flex-1">
+						<input
+							class={inputClass}
+							type="text"
+							aria-label={$i18n.t('Start Tag')}
+							placeholder={$i18n.t('Start Tag')}
+							value={params.reasoning_tags[0]}
+							on:change={(event) =>
+								setParam('reasoning_tags', [event.currentTarget.value, params.reasoning_tags[1]])}
+							autocomplete="off"
+						/>
+					</div>
+					<div class=" flex-1">
+						<input
+							class={inputClass}
+							type="text"
+							aria-label={$i18n.t('End Tag')}
+							placeholder={$i18n.t('End Tag')}
+							value={params.reasoning_tags[1]}
+							on:change={(event) =>
+								setParam('reasoning_tags', [params.reasoning_tags[0], event.currentTarget.value])}
+							autocomplete="off"
+						/>
+					</div>
+				</div>
+			{/if}
+		</div>
+	{/if}
 
 	<!-- Model parameters that are set. Custom resets to Default, which removes the row. -->
 	{#each setParams as param (param.key)}

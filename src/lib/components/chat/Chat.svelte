@@ -1,11 +1,13 @@
 <script lang="ts">
 	import { getMachines } from '$lib/apis/machines';
+	import { getUsageTokenCount } from '$lib/utils';
 	import { resolveToolApprovalMode } from '$lib/utils/toolPermissions';
 	import type { AppLayoutContext, MachineContext } from '$lib/types';
 	import { setChatContext } from './context';
 	import {
 		estimateContextTokens,
 		captureUsageCheckpoint,
+		getContextBreakdown,
 		resolveCompactionThreshold
 	} from '$lib/utils/contextUsage';
 	import { getCompactionFailure, compactionFailureMessage } from '$lib/utils/compactionError';
@@ -462,6 +464,7 @@
 		chatHistory: typeof history,
 		system: string,
 		threshold: number | null,
+		contextWindow: number | null,
 		serverUsage: {
 			current_message_id?: string;
 			compaction_summary?: string;
@@ -498,6 +501,8 @@
 			estimated_tokens: estimatedTokens,
 			threshold,
 			percent: threshold > 0 ? Math.max(0, Math.round((estimatedTokens / threshold) * 100)) : null,
+			breakdown: getContextBreakdown(messages, estimatedTokens),
+			context_window: contextWindow,
 			source: 'estimated',
 			retention_percentage: serverUsage?.retention_percentage,
 			...(serverUsage?.current_message_id === chatHistory.currentId
@@ -533,8 +538,13 @@
 		$models ?? []
 	);
 	$: contextUsage =
-		getContextUsage(history, $settings?.system ?? '', contextThreshold, serverContextUsage) ??
-		(contextCompactionEnabled ? serverContextUsage : null);
+		getContextUsage(
+			history,
+			$settings?.system ?? '',
+			contextThreshold,
+			contextWindow,
+			serverContextUsage
+		) ?? (contextCompactionEnabled ? serverContextUsage : null);
 	$: embeddedHeaderTitle = embeddedTitle || $chatTitle || $i18n.t('Chat');
 
 	let selectedToolIds: string[] = [];
@@ -2164,6 +2174,8 @@
 				} else if (type === 'context_compaction') {
 					if (data?.checkpoint_message_id && history.messages[data.checkpoint_message_id]) {
 						history.messages[data.checkpoint_message_id].contextSummary = data.context_summary;
+						history.messages[data.checkpoint_message_id].contextSummaryReplyId =
+							data.context_summary_reply_id;
 						if (data.context_compactions) {
 							const checkpoint = history.messages[data.checkpoint_message_id];
 							checkpoint.meta = {

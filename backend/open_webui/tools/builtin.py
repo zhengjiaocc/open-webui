@@ -68,9 +68,9 @@ from open_webui.utils.access_control.notes import has_note_access
 from open_webui.utils.chat_id import is_saved_chat_id
 from open_webui.utils.images.connections import get_requested_image_model
 from open_webui.utils.images.download_links import create_image_download_link
+from open_webui.utils.memory import get_chat_search_condition
 from open_webui.utils.json_codec import JSONCodec
 from open_webui.utils.machines import (
-    automation_machine_of,
     get_machine_file,
     is_machine_ref,
     machine_id_of,
@@ -377,6 +377,7 @@ async def generate_image(
     :param prompt: A detailed description of the image to generate, or of the change to make to the given images
     :param size: Optional output size in WIDTHxHEIGHT pixels (e.g. "1536x1024"), supported by the configured image model.
         Omit to use the configured default.
+    :param image_urls: Source image URLs or absolute file paths to edit or use as composition inputs (optional)
     :return: Image URLs, a download_url accessible without login for one hour for external tools such as image hosting,
         download_url_expires_at (Unix seconds), and optional machine_path. The url field is internal and requires login.
     """
@@ -457,99 +458,6 @@ async def generate_image(
         return JSONCodec.dumps({'status': 'success', 'images': images}, ensure_ascii=False)
     except Exception as e:
         log.exception(f'generate_image error: {e}')
-        return JSONCodec.dumps({'error': str(e)})
-
-
-async def edit_image(
-    prompt: str,
-    image_urls: list[str],
-    size: Optional[str] = None,
-    __request__: Request = None,
-    __user__: dict = None,
-    __event_emitter__: callable = None,
-    __chat_id__: str = None,
-    __message_id__: str = None,
-    __metadata__: dict = None,
-    __event_call__: callable = None,
-) -> str:
-    """
-    Transform one or more existing images according to a text prompt.
-    Supports targeted edits such as adding, removing, replacing, inpainting, extending, or compositing image content.
-
-    :param prompt: A description of the transformation to apply to the provided images
-    :param image_urls: Source image URLs or absolute file paths to modify or use as composition inputs
-    :param size: Optional output size in WIDTHxHEIGHT pixels (e.g. "1536x1024"), supported by the configured image model.
-        Omit to use the configured default.
-    :return: Image URLs, a download_url accessible without login for one hour for external tools such as image hosting,
-        download_url_expires_at (Unix seconds), and optional machine_path. The url field is internal and requires login.
-    """
-    if __request__ is None:
-        return JSONCodec.dumps({'error': 'Request context not available'})
-
-    try:
-        user = UserModel(**__user__) if __user__ else None
-
-        resolved_images = []
-        for url in image_urls:
-            if (url.startswith('/') or ntpath.isabs(url)) and not url.startswith('/api/v1/files/'):
-                data = await get_machine_file(__request__, user, __metadata__ or {}, url, max_bytes=50 * 1024 * 1024)
-                url = await asyncio.to_thread(get_image_data_url, data)
-            resolved_images.append(url)
-        images = await image_edits(
-            request=__request__,
-            form_data=EditImageForm(
-                prompt=prompt, image=resolved_images, size=size, model=get_requested_image_model(__metadata__)
-            ),
-            metadata=(
-                {'channel_id': __chat_id__.removeprefix('channel:'), 'message_id': __message_id__}
-                if isinstance(__chat_id__, str) and __chat_id__.startswith('channel:')
-                else None
-            ),
-            user=user,
-        )
-
-        await upload_files_to_machine(__request__, user, images, __metadata__ or {}, {'__event_call__': __event_call__})
-
-        # Prepare file entries for the images
-        image_files = [{'type': 'image', **img} for img in images]
-
-        # Persist files to DB if chat context is available
-        if is_saved_chat_id(__chat_id__) and __message_id__ and images:
-            db_files = await Chats.add_message_files_by_id_and_message_id(
-                __chat_id__,
-                __message_id__,
-                image_files,
-            )
-            if db_files is not None:
-                image_files = db_files
-
-        # Emit the images to the UI if event emitter is available
-        if __event_emitter__ and image_files:
-            await __event_emitter__(
-                {
-                    'type': 'chat:message:files',
-                    'data': {
-                        'files': image_files,
-                    },
-                }
-            )
-            # Return a message indicating the image is already displayed
-            return JSONCodec.dumps(
-                {
-                    'status': 'success',
-                    'message': (
-                        'The edited image is already visible in chat. Use machine_path with machine tools or '
-                        'display_file when available to continue the requested task. For external tools, use '
-                        'images[].download_url, not the internal url. Download links expire after one hour.'
-                    ),
-                    'images': images,
-                },
-                ensure_ascii=False,
-            )
-
-        return JSONCodec.dumps({'status': 'success', 'images': images}, ensure_ascii=False)
-    except Exception as e:
-        log.exception(f'edit_image error: {e}')
         return JSONCodec.dumps({'error': str(e)})
 
 
@@ -4517,105 +4425,6 @@ async def manage_automation(
             is_active=saved.is_active if saved else True,
             expires_at=expires,
         )
-
-        automation = await Automations.insert(user_id, form, await schedule_next_run(form.data.model_dump(), tz=tz))
-
-        return JSONCodec.dumps(
-            {
-                'status': 'success',
-                'id': automation.id,
-                'name': automation.name,
-                'folder_id': automation.folder_id,
-                'model_id': model_id,
-                'target': automation.data.get('target'),
-                'is_active': automation.is_active,
-                'next_runs': await schedule_next_runs(automation.data, tz=tz),
-            },
-            ensure_ascii=False,
-        )
-    except Exception as e:
-        log.exception(f'create_automation error: {e}')
-        return JSONCodec.dumps({'error': str(e)})
-
-
-async def update_automation(
-    automation_id: str,
-    name: Optional[str] = None,
-    prompt: Optional[str] = None,
-    rrule: Optional[str] = None,
-    model_id: Optional[str] = None,
-    folder_id: Optional[str] = '',
-    __request__: Request = None,
-    __user__: dict = None,
-) -> str:
-    """
-    Update an existing automation. Only the provided fields are changed; omitted fields stay the same.
-
-    :param automation_id: The ID of the automation to update
-    :param name: New name for the automation (optional)
-    :param prompt: New prompt/instructions (optional)
-    :param rrule: New iCalendar RRULE string. Omit to keep the schedule or pass an empty string to remove it.
-    :param model_id: New model ID to use (optional); blank values are ignored
-    :param folder_id: New owner-owned folder ID (optional); omit or pass blank to keep unchanged, pass null to clear
-    :return: JSON with the updated automation details
-    """
-    if __request__ is None:
-        return JSONCodec.dumps({'error': 'Request context not available'})
-
-    if not __user__:
-        return JSONCodec.dumps({'error': 'User context not available'})
-
-    try:
-        from open_webui.models.automations import (
-            AutomationData,
-            AutomationForm,
-            AutomationMachineConfig,
-            Automations,
-            AutomationTarget,
-            AutomationWebhook,
-        )
-        from open_webui.models.users import Users
-        from open_webui.routers.automations import check_automation_limits
-        from open_webui.utils.automations import schedule_next_run, schedule_next_runs, validate_rrule
-
-        user_id = __user__.get('id')
-        user = await Users.get_user_by_id(user_id)
-        if not user:
-            return JSONCodec.dumps({'error': 'User not found'})
-
-        automation = await Automations.get_by_id(automation_id)
-        if not automation:
-            return JSONCodec.dumps({'error': 'Automation not found'})
-        if automation.user_id != user_id:
-            return JSONCodec.dumps({'error': 'Access denied'})
-
-        # Merge provided fields with existing values
-        new_name = name if name is not None else automation.name
-        new_prompt = prompt if prompt is not None else automation.data.get('prompt', '')
-        new_model_id = model_id.strip() if model_id and model_id.strip() else automation.data.get('model_id', '')
-        new_rrule = rrule if rrule is not None else automation.data.get('rrule', '')
-        if folder_id is None:
-            new_folder_id = None
-        elif not folder_id.strip():
-            new_folder_id = automation.folder_id
-        else:
-            try:
-                new_folder_id = await _validate_owned_automation_folder(user_id, folder_id.strip())
-            except ValueError as e:
-                return JSONCodec.dumps({'error': str(e)})
-
-        # Validate RRULE if changed
-        if rrule:
-            try:
-                await validate_rrule(new_rrule, tz=user.timezone)
-            except ValueError as e:
-                return JSONCodec.dumps({'error': f'Invalid schedule: {e}'})
-
-        try:
-            await check_automation_limits(__request__, user, new_rrule or None, None)
-        except HTTPException as e:
-            return JSONCodec.dumps({'error': e.detail})
-
         tz = user.timezone
         next_run = await schedule_next_run(form.data.model_dump(), tz=tz)
         if not saved or expires != saved.expires_at:
