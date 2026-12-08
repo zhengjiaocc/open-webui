@@ -6,8 +6,11 @@ import fcntl
 import json
 import os
 import pathlib
+import shlex
 import shutil
 import secrets
+import socket
+import socketserver
 import sqlite3
 import subprocess
 import sys
@@ -23,6 +26,8 @@ DATA_PATH = '/app/backend/data'
 PREPROD_DIR = pathlib.Path('/root/openwebui-v014-preprod')
 PREPROD_URL = 'https://pre-chat.zhengjiao.cc'
 PRESERVED_TABLES = ('chat', 'chat_message', 'file', 'user', 'model', 'memory', 'automation')
+HOST_PROXY_SCRIPT = pathlib.Path('/usr/local/sbin/openwebui-v014-preprod-proxy.py')
+HOST_PROXY_UNIT = pathlib.Path('/etc/systemd/system/openwebui-v014-preprod-proxy.service')
 
 
 def run(args, **kwargs):
@@ -136,6 +141,94 @@ db.close()
             restore,
         ]
     )
+
+
+def configure_host_proxy(upstream_ip: str) -> None:
+    # Docker does not install published-port NAT rules for internal networks.
+    # Keep the container offline and relay only the requested HTTP port on the host.
+    proxy_source = '''#!/usr/bin/env python3
+import socket
+import socketserver
+import threading
+
+UPSTREAM = ("UPSTREAM_IP", 8080)
+
+def relay(source, destination):
+    try:
+        while True:
+            block = source.recv(65536)
+            if not block:
+                break
+            destination.sendall(block)
+    except OSError:
+        pass
+    finally:
+        try:
+            destination.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
+
+class Handler(socketserver.BaseRequestHandler):
+    def handle(self):
+        try:
+            upstream = socket.create_connection(UPSTREAM, timeout=10)
+        except OSError:
+            return
+        with upstream:
+            left = threading.Thread(target=relay, args=(self.request, upstream), daemon=True)
+            right = threading.Thread(target=relay, args=(upstream, self.request), daemon=True)
+            left.start()
+            right.start()
+            left.join()
+            right.join()
+
+class Server(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+with Server(("0.0.0.0", 3002), Handler) as server:
+    server.serve_forever()
+'''.replace('UPSTREAM_IP', upstream_ip)
+    HOST_PROXY_SCRIPT.write_text(proxy_source, encoding='utf-8')
+    HOST_PROXY_SCRIPT.chmod(0o755)
+    HOST_PROXY_UNIT.write_text(
+        '''[Unit]
+Description=Open WebUI isolated preproduction TCP proxy
+After=docker.service network-online.target
+Requires=docker.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /usr/local/sbin/openwebui-v014-preprod-proxy.py
+Restart=always
+RestartSec=2
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
+''',
+        encoding='utf-8',
+    )
+    run(['systemctl', 'daemon-reload'])
+    run(['systemctl', 'enable', '--now', 'openwebui-v014-preprod-proxy.service'])
+    run(['systemctl', 'restart', 'openwebui-v014-preprod-proxy.service'])
+    if shutil.which('ufw'):
+        run(['ufw', 'allow', '3002/tcp', 'comment', 'Open WebUI preproduction NAT'])
+    ready = False
+    for _ in range(20):
+        try:
+            with socket.create_connection(('127.0.0.1', 3002), timeout=2) as connection:
+                connection.sendall(b'GET /health HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n')
+                ready = connection.recv(256).startswith(b'HTTP/')
+            if ready:
+                break
+        except OSError:
+            time.sleep(1)
+    if not ready:
+        raise RuntimeError('Host TCP proxy on port 3002 did not return an HTTP response.')
 
 
 def main():
@@ -299,6 +392,10 @@ def deploy(args):
         network = inspect('network', PREPROD_NETWORK)
         if not network.get('Internal'):
             raise RuntimeError('Preproduction network must be Docker-internal with outbound access disabled.')
+        network_config = actual['NetworkSettings']['Networks'].get(PREPROD_NETWORK)
+        if not network_config or not network_config.get('IPAddress'):
+            raise RuntimeError('Preproduction container has no address on its internal network.')
+        configure_host_proxy(network_config['IPAddress'])
         verify = r"""
 import json,sqlite3
 expected=json.load(open('/backup/expected-counts.json'))
