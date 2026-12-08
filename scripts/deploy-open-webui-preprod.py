@@ -7,6 +7,7 @@ import json
 import os
 import pathlib
 import shutil
+import secrets
 import sqlite3
 import subprocess
 import sys
@@ -209,7 +210,8 @@ def deploy(args):
     env_path = PREPROD_DIR / 'runtime.env'
     runtime = pathlib.Path('/root/openwebui-v014-preprod/runtime.env')
     if not runtime.is_file():
-        raise RuntimeError('Clone-only WEBUI_SECRET_KEY file is missing.')
+        runtime.write_text(f'WEBUI_SECRET_KEY={secrets.token_urlsafe(48)}\n', encoding='utf-8')
+        runtime.chmod(0o600)
     secret = next(
         (line.split('=', 1)[1] for line in runtime.read_text().splitlines() if line.startswith('WEBUI_SECRET_KEY=')),
         '',
