@@ -89,7 +89,7 @@ jobs:
 
       - name: Publish tested image to Alibaba Cloud
         if: github.repository == 'zhengjiaocc/open-webui' && (github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && inputs.publish_test_image) || (github.event_name == 'push' && github.ref == 'refs/heads/codex/upgrade-v014-push'))
-        timeout-minutes: 32
+        timeout-minutes: 65
         env:
           REGISTRY_USER: ${{ secrets.ALIYUN_REGISTRY_USER }}
           REGISTRY_PASSWORD: ${{ secrets.ALIYUN_REGISTRY_PASSWORD }}

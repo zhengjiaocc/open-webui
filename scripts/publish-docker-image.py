@@ -34,7 +34,7 @@ def main():
             # Publish the immutable deployment tag first. Never advance latest if that fails.
             retry(
                 ['docker', 'push', target],
-                timeout=720 if tag == sha else 90,
+                timeout=1800 if tag == sha else 90,
                 attempts=2 if tag == sha else 3,
             )
     finally:
