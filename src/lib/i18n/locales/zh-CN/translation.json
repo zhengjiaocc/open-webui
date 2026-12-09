@@ -1533,7 +1533,7 @@
 	"Error: Model ID cannot be empty. Please enter a valid ID to proceed.": "错误：模型 ID 不能为空。请输入有效的模型 ID。",
 	"Errors": "",
 	"Estimated compaction in about {{turns}} more turns (around turn {{target}}).": "预计再聊约 {{turns}} 轮触发压缩（约第 {{target}} 轮）。",
-	"Estimated history: {{messages}} messages": "预计携带 {{messages}} 条",
+	"Estimated history: {{messages}} messages": "历史消息约 {{messages}} 条",
 	"Evaluations": "模型评价",
 	"Event": "事件",
 	"Event created": "事件已创建",
