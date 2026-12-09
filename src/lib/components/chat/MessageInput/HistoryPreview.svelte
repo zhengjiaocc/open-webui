@@ -18,7 +18,7 @@
 	$: snapshot = getRequestHistorySnapshot(history);
 	$: description = [
 		$i18n.t(
-			'X is the number of historical user and assistant messages; +1 is your current input. One question and one reply count as two messages.'
+			'The estimate counts historical user and assistant messages only; the current input is not included. One question and one reply count as two messages.'
 		),
 		$i18n.t('System prompts, compaction summaries and tool items are counted separately.'),
 		preview.hasSummary
@@ -59,6 +59,6 @@
 		class="min-w-0 truncate whitespace-nowrap text-[0.6875rem] leading-5 text-base-400 dark:text-base-500 cursor-default"
 		aria-label={$i18n.t('Outgoing conversation history')}
 	>
-		{$i18n.t('Estimated history: {{messages}}+1 messages', { messages: preview.messageCount })}
+		{$i18n.t('Estimated history: {{messages}} messages', { messages: preview.messageCount })}
 	</span>
 </Tooltip>
