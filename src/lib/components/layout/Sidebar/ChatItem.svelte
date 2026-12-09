@@ -28,6 +28,7 @@
 	import { LinkPreview } from 'bits-ui';
 	import { readable, type Readable } from 'svelte/store';
 	import CheckIcon from '$lib/components/icons/Check.svelte';
+	import StarIcon from '$lib/components/icons/Star.svelte';
 	import {
 		archiveChatById,
 		cloneChatById,
@@ -675,7 +676,12 @@
 				? 'font-normal text-base-800 dark:text-base-200'
 				: ''}"
 		>
-			{#if effectiveImportant}<span aria-label="重要聊天" title="重要聊天">★ </span>{/if}{title}
+			{#if effectiveImportant}<span
+					class="me-1 inline-flex align-[-2px]"
+					role="img"
+					aria-label="重要聊天"
+					title="重要聊天"><StarIcon className="size-3.5 fill-amber-400 text-amber-500" /></span
+				>{/if}{title}
 		</div>
 	</div>
 

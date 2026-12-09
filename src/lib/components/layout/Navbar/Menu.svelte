@@ -28,6 +28,7 @@
 	import ChevronRight from '$lib/components/icons/ChevronRight.svelte';
 	import TagPicker from '$lib/components/chat/TagPicker.svelte';
 	import Tag from '$lib/components/icons/Tag.svelte';
+	import StarIcon from '$lib/components/icons/Star.svelte';
 	import Clipboard from '$lib/components/icons/Clipboard.svelte';
 	import AdjustmentsHorizontal from '$lib/components/icons/AdjustmentsHorizontal.svelte';
 	import Folder from '$lib/components/icons/Folder.svelte';
@@ -346,7 +347,9 @@
 					class="flex h-[1.6875rem] w-full items-center gap-2 rounded-xl px-2 text-[0.8125rem] hover:bg-base-50/40 dark:hover:bg-base-800/40"
 					on:click={toggleImportant}
 				>
-					<span class="size-3.5 text-center" aria-hidden="true">{important ? '★' : '☆'}</span>
+					<StarIcon
+						className="size-3.5 {important ? 'fill-amber-400 text-amber-500' : 'text-base-500'}"
+					/>
 					<span>{important ? '取消重要标记' : '标记为重要'}</span>
 				</button>
 				<hr class="border-base-50/30 dark:border-base-800/30 mx-1 my-0.5" />

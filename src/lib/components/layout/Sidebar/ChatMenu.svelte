@@ -32,6 +32,7 @@
 	import ShareIcon from './icons/Share.svelte';
 	import TrashIcon from './icons/Trash.svelte';
 	import ChatCheckIcon from '$lib/components/icons/ChatCheck.svelte';
+	import StarIcon from '$lib/components/icons/Star.svelte';
 
 	const i18n = getContext('i18n');
 	setContext('exporting', true);
@@ -289,7 +290,9 @@
 					class="flex h-[1.6875rem] gap-2 items-center rounded-xl px-2 text-[0.8125rem] hover:bg-base-100 dark:hover:bg-base-900 w-full"
 					on:click={importantHandler}
 				>
-					<span class="size-3.5 text-center" aria-hidden="true">{important ? '★' : '☆'}</span>
+					<StarIcon
+						className="size-3.5 {important ? 'fill-amber-400 text-amber-500' : 'text-base-500'}"
+					/>
 					<span>{important ? '取消重要标记' : '标记为重要'}</span>
 				</button>
 				<button
