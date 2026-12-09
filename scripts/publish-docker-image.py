@@ -32,7 +32,11 @@ def main():
             target = f'{image}:{tag}'
             subprocess.run(['docker', 'tag', 'open-webui-local:ci', target], check=True, timeout=30)
             # Publish the immutable deployment tag first. Never advance latest if that fails.
-            retry(['docker', 'push', target], timeout=480 if tag == sha else 90)
+            retry(
+                ['docker', 'push', target],
+                timeout=720 if tag == sha else 90,
+                attempts=2 if tag == sha else 3,
+            )
     finally:
         try:
             subprocess.run(['docker', 'logout', registry], check=False, timeout=15, stdout=subprocess.DEVNULL)
