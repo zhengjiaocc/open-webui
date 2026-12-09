@@ -15,7 +15,7 @@
 </script>
 
 {#if hasThreshold}
-	<Tooltip content={description} className="flex min-w-0 w-full items-center h-1.5">
+	<Tooltip content={description} className="flex min-w-0 w-full items-center h-1">
 		<div
 			role="progressbar"
 			aria-label={$i18n.t('Context')}
@@ -23,7 +23,7 @@
 			aria-valuemax={100}
 			aria-valuenow={Math.min(percent, 100)}
 			aria-valuetext={description}
-			class="h-1 w-full overflow-hidden rounded-full {tone === 'red'
+			class="h-0.5 w-full overflow-hidden rounded-full {tone === 'red'
 				? 'bg-red-100 dark:bg-red-950/60'
 				: tone === 'amber'
 					? 'bg-amber-100 dark:bg-amber-950/60'
