@@ -78,21 +78,26 @@ def deploy(args):  # noqa: C901 - Keep the backup/deploy/rollback transaction vi
     if existing['HostConfig']['PortBindings'] != {'8080/tcp': [{'HostIp': '', 'HostPort': '3001'}]}:
         raise RuntimeError('Review custom published ports before deploying.')
 
-    # Pull before stopping the service. Registry credentials stay in a temporary Docker config.
-    password = sys.stdin.read()
-    if not password:
-        raise RuntimeError('Registry password must be supplied on stdin.')
-    with tempfile.TemporaryDirectory(prefix='webui-registry-') as auth_dir:
-        env = {**os.environ, 'DOCKER_CONFIG': auth_dir}
-        run(
-            ['docker', 'login', args.registry, '--username', args.registry_user, '--password-stdin'],
-            input=password,
-            text=True,
-            env=env,
-            stdout=subprocess.DEVNULL,
-        )
-        password = ''
-        run(['docker', 'pull', args.image], env=env)
+    # Pull before stopping the service. A tested image already loaded locally can
+    # be deployed without registry credentials (for example, after preprod use).
+    local_image = subprocess.run(
+        ['docker', 'image', 'inspect', args.image], capture_output=True, text=True
+    )
+    if local_image.returncode:
+        password = sys.stdin.read()
+        if not password:
+            raise RuntimeError('Registry password must be supplied on stdin.')
+        with tempfile.TemporaryDirectory(prefix='webui-registry-') as auth_dir:
+            env = {**os.environ, 'DOCKER_CONFIG': auth_dir}
+            run(
+                ['docker', 'login', args.registry, '--username', args.registry_user, '--password-stdin'],
+                input=password,
+                text=True,
+                env=env,
+                stdout=subprocess.DEVNULL,
+            )
+            password = ''
+            run(['docker', 'pull', args.image], env=env)
     new_image = inspect('image', args.image)
     volume_path = pathlib.Path(data['Source']).resolve()
     if volume_path != pathlib.Path(inspect('volume', VOLUME)['Mountpoint']).resolve():
