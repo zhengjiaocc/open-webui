@@ -1,13 +1,11 @@
-"""Test deployment success and migration rollback using an isolated simulated Docker runtime."""
+"""Test direct production container recreation using an isolated simulated Docker runtime."""
 
 import importlib.util
 import io
 import json
 import pathlib
-import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
 import types
 import unittest
@@ -54,19 +52,7 @@ class DeploymentTests(unittest.TestCase):
 
             def run(command, **_kwargs):
                 called.append(command)
-                if command[:2] == ['tar', '-czf']:
-                    with tarfile.open(command[2], 'w:gz') as archive:
-                        archive.add(data, arcname='.')
-                elif command[:2] == ['tar', '-xzf']:
-                    with tarfile.open(command[2]) as archive:
-                        for member in archive.getmembers():
-                            if member.isfile():
-                                destination = pathlib.Path(command[4]) / member.name
-                                destination.parent.mkdir(parents=True, exist_ok=True)
-                                destination.write_bytes(archive.extractfile(member).read())
-                elif command[:2] == ['docker', 'rename']:
-                    containers[command[3]] = containers.pop(command[2])
-                elif command[:2] == ['docker', 'run']:
+                if command[:2] == ['docker', 'run']:
                     runtime = pathlib.Path(command[command.index('--env-file') + 1]).read_text()
                     self.assertEqual(runtime.strip(), 'ENABLE_OLLAMA_API=false\nWEBUI_SECRET_KEY=existing-secret')
                     containers[deploy.CONTAINER] = {**existing, 'Image': 'new-image'}
@@ -88,14 +74,27 @@ class DeploymentTests(unittest.TestCase):
                 'test',
             ]
             with (
-                patch.object(deploy, 'BACKUPS', root / 'backups'),
                 patch.object(deploy, 'inspect', side_effect=inspect),
                 patch.object(deploy, 'run', side_effect=run),
                 patch.object(deploy, 'wait_healthy', side_effect=[False, True] if fail_health else [True]),
                 patch.object(deploy.os, 'geteuid', return_value=0, create=True),
-                patch.object(deploy.shutil, 'disk_usage', return_value=shutil._ntuple_diskusage(10**12, 0, 10**12)),
-                patch.object(deploy.subprocess, 'check_output', return_value=(deploy.CONTAINER + '\n')),
-                patch.object(deploy.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)),
+                patch.object(
+                    deploy.subprocess,
+                    'check_output',
+                    side_effect=lambda command, **_kwargs: (
+                        deploy.CONTAINER + '\n'
+                        if command[:2] == ['docker', 'ps'] and '--filter' in command
+                        else ''
+                        if command[:3] == ['docker', 'ps', '-aq']
+                        else 'registry.example/team/webui:abcdef\nregistry.example/team/webui:old\n'
+                    ),
+                ),
+                patch.object(
+                    deploy.subprocess,
+                    'run',
+                    side_effect=lambda command, **_kwargs: called.append(command)
+                    or subprocess.CompletedProcess(command, 0),
+                ),
                 patch.object(sys, 'argv', args),
                 patch.object(sys, 'stdin', io.StringIO('registry password')),
             ):
@@ -107,22 +106,18 @@ class DeploymentTests(unittest.TestCase):
                 if fail_health:
                     with self.assertRaisesRegex(RuntimeError, 'health validation'):
                         deploy.main()
-                    self.assertEqual(containers[deploy.CONTAINER]['Image'], 'old-image')
-                    self.assertEqual((data / 'webui.db').read_text(), 'original database')
-                    self.assertFalse((data / 'migration-marker').exists())
-                    self.assertEqual(len(list((root / 'backups').glob('*/failed-data/webui.db'))), 1)
+                    self.assertEqual(containers[deploy.CONTAINER]['Image'], 'new-image')
+                    self.assertEqual((data / 'webui.db').read_text(), 'migrated database')
+                    self.assertTrue((data / 'migration-marker').exists())
                 else:
                     deploy.main()
                     self.assertEqual(containers[deploy.CONTAINER]['Image'], 'new-image')
-                    self.assertEqual(len(containers), 2)
-                    snapshots = list((root / 'backups').glob('*/container.json'))
-                    self.assertEqual(json.loads(snapshots[0].read_text())['Image'], 'old-image')
-                self.assertEqual(list((root / 'backups').glob('*/runtime.env')), [])
+                    self.assertEqual(len(containers), 1)
 
-    def test_success_keeps_backup_and_environment_overrides(self):
+    def test_success_recreates_container_and_preserves_environment_overrides(self):
         self.exercise()
 
-    def test_failed_startup_restores_database_before_old_container(self):
+    def test_failed_startup_leaves_recreated_container_for_manual_recovery(self):
         self.exercise(fail_health=True)
 
     def test_wrong_volume_refused_before_stop(self):

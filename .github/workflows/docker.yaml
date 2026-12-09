@@ -2,7 +2,7 @@ name: Build and deploy Docker image
 
 on:
   push:
-    branches: [main, codex/upgrade-v014-push]
+    branches: [main]
     paths-ignore: ['**/*.md', 'docs/**']
   pull_request:
     branches: [main]
@@ -14,21 +14,6 @@ on:
         required: false
         type: boolean
         default: false
-      publish_test_image:
-        description: Publish this tested commit to Alibaba Cloud with its immutable SHA tag
-        required: false
-        type: boolean
-        default: false
-      deploy_preprod:
-        description: Deploy this tested commit to the isolated preproduction clone on the deployment host
-        required: false
-        type: boolean
-        default: false
-      deploy_image_sha:
-        description: Deploy an already-published immutable 40-character image SHA to production (skips build and publish)
-        required: false
-        type: string
-        default: ''
 
 permissions:
   contents: read
@@ -43,7 +28,6 @@ env:
 
 jobs:
   build:
-    if: github.event_name != 'workflow_dispatch' || inputs.deploy_image_sha == ''
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -94,12 +78,12 @@ jobs:
         run: bash scripts/docker-smoke-test.sh open-webui-local:ci
 
       - name: Publish tested image to Alibaba Cloud
-        if: github.repository == 'zhengjiaocc/open-webui' && (github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && inputs.publish_test_image) || (github.event_name == 'push' && github.ref == 'refs/heads/codex/upgrade-v014-push'))
+        if: github.repository == 'zhengjiaocc/open-webui' && github.ref == 'refs/heads/main'
         timeout-minutes: 65
         env:
           REGISTRY_USER: ${{ secrets.ALIYUN_REGISTRY_USER }}
           REGISTRY_PASSWORD: ${{ secrets.ALIYUN_REGISTRY_PASSWORD }}
-          PUBLISH_LATEST: ${{ github.ref == 'refs/heads/main' }}
+          PUBLISH_LATEST: 'true'
         run: python3 scripts/publish-docker-image.py
 
       - name: Export image
@@ -118,7 +102,7 @@ jobs:
           retention-days: 1
 
   deploy:
-    if: github.ref == 'refs/heads/main' && github.repository == 'zhengjiaocc/open-webui' && (github.event_name != 'workflow_dispatch' || inputs.deploy_image_sha == '')
+    if: github.ref == 'refs/heads/main' && github.repository == 'zhengjiaocc/open-webui'
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -147,70 +131,5 @@ jobs:
           remote_script="/root/deploy-open-webui-$GITHUB_SHA.py"
           scp "${options[@]}" -P "$DEPLOY_PORT" scripts/deploy-open-webui.py "$DEPLOY_USER@$DEPLOY_HOST:$remote_script"
           # The password travels only over SSH stdin, never as a command argument.
-          printf '%s' "$REGISTRY_PASSWORD" | ssh "${options[@]}" -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" \
-            "python3 $remote_script --image '$image' --registry '$REGISTRY' --registry-user '$REGISTRY_USER'"
-
-  deploy-existing:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'zhengjiaocc/open-webui' && inputs.deploy_image_sha != ''
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v5.1.0
-
-      - name: Deploy an already-published image and verify, preserving the data volume
-        env:
-          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
-          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
-          DEPLOY_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
-          REGISTRY_USER: ${{ secrets.ALIYUN_REGISTRY_USER }}
-          REGISTRY_PASSWORD: ${{ secrets.ALIYUN_REGISTRY_PASSWORD }}
-          IMAGE_SHA: ${{ inputs.deploy_image_sha }}
-        run: |
-          set -euo pipefail
-          [[ "$IMAGE_SHA" =~ ^[0-9a-f]{40}$ ]]
-          install -d -m 700 ~/.ssh
-          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          trap 'rm -f ~/.ssh/deploy_key' EXIT
-          options=(-i ~/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15)
-          image="$REGISTRY/$IMAGE_NAME:$IMAGE_SHA"
-          remote_script="/root/deploy-open-webui-$IMAGE_SHA.py"
-          scp "${options[@]}" -P "$DEPLOY_PORT" scripts/deploy-open-webui.py "$DEPLOY_USER@$DEPLOY_HOST:$remote_script"
-          printf '%s' "$REGISTRY_PASSWORD" | ssh "${options[@]}" -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" \
-            "python3 $remote_script --image '$image' --registry '$REGISTRY' --registry-user '$REGISTRY_USER'"
-
-  preprod:
-    if: github.repository == 'zhengjiaocc/open-webui' && ((github.event_name == 'workflow_dispatch' && inputs.deploy_preprod) || (github.event_name == 'push' && github.ref == 'refs/heads/codex/upgrade-v014-push'))
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v5.1.0
-
-      - name: Deploy tested image to the isolated preproduction clone
-        env:
-          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
-          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
-          DEPLOY_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
-          REGISTRY_USER: ${{ secrets.ALIYUN_REGISTRY_USER }}
-          REGISTRY_PASSWORD: ${{ secrets.ALIYUN_REGISTRY_PASSWORD }}
-        run: |
-          set -euo pipefail
-          install -d -m 700 ~/.ssh
-          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          trap 'rm -f ~/.ssh/deploy_key' EXIT
-          options=(-i ~/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15)
-          image="$REGISTRY/$IMAGE_NAME:$GITHUB_SHA"
-          remote_script="/root/deploy-open-webui-preprod-$GITHUB_SHA.py"
-          scp "${options[@]}" -P "$DEPLOY_PORT" scripts/deploy-open-webui-preprod.py "$DEPLOY_USER@$DEPLOY_HOST:$remote_script"
           printf '%s' "$REGISTRY_PASSWORD" | ssh "${options[@]}" -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" \
             "python3 $remote_script --image '$image' --registry '$REGISTRY' --registry-user '$REGISTRY_USER'"
