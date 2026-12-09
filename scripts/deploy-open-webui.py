@@ -80,9 +80,7 @@ def deploy(args):  # noqa: C901 - Keep the backup/deploy/rollback transaction vi
 
     # Pull before stopping the service. A tested image already loaded locally can
     # be deployed without registry credentials (for example, after preprod use).
-    local_image = subprocess.run(
-        ['docker', 'image', 'inspect', args.image], capture_output=True, text=True
-    )
+    local_image = subprocess.run(['docker', 'image', 'inspect', args.image], capture_output=True, text=True)
     if local_image.returncode:
         password = sys.stdin.read()
         if not password:

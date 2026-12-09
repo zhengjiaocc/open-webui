@@ -146,7 +146,7 @@ db.close()
 def configure_host_proxy(upstream_ip: str) -> None:
     # Docker does not install published-port NAT rules for internal networks.
     # Keep the container offline and relay only the requested HTTP port on the host.
-    proxy_source = '''#!/usr/bin/env python3
+    proxy_source = """#!/usr/bin/env python3
 import socket
 import socketserver
 import threading
@@ -188,11 +188,11 @@ class Server(socketserver.ThreadingTCPServer):
 
 with Server(("0.0.0.0", 3002), Handler) as server:
     server.serve_forever()
-'''.replace('UPSTREAM_IP', upstream_ip)
+""".replace('UPSTREAM_IP', upstream_ip)
     HOST_PROXY_SCRIPT.write_text(proxy_source, encoding='utf-8')
     HOST_PROXY_SCRIPT.chmod(0o755)
     HOST_PROXY_UNIT.write_text(
-        '''[Unit]
+        """[Unit]
 Description=Open WebUI isolated preproduction TCP proxy
 After=docker.service network-online.target
 Requires=docker.service
@@ -209,7 +209,7 @@ PrivateTmp=true
 
 [Install]
 WantedBy=multi-user.target
-''',
+""",
         encoding='utf-8',
     )
     run(['systemctl', 'daemon-reload'])
@@ -440,9 +440,7 @@ print(json.dumps({'preserved_counts':counts,'revision':db.execute('SELECT versio
             text=True,
         )
         if validation.returncode:
-            raise RuntimeError(
-                f'Preproduction data validation failed: {validation.stdout}{validation.stderr}'
-            )
+            raise RuntimeError(f'Preproduction data validation failed: {validation.stdout}{validation.stderr}')
         print(
             f'PREPROD_READY image={args.image} url={PREPROD_URL} validation={validation.stdout.strip()}',
             flush=True,
