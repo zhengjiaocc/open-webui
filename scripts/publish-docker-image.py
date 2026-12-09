@@ -35,7 +35,7 @@ def main():
             retry(
                 ['docker', 'push', target],
                 timeout=1800 if tag == sha else 90,
-                attempts=2 if tag == sha else 3,
+                attempts=4 if tag == sha else 3,
             )
     finally:
         try:

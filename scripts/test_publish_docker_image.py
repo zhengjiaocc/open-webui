@@ -68,7 +68,7 @@ class PublishTests(unittest.TestCase):
 
     def test_failed_push_is_bounded_and_does_not_publish_latest(self):
         commands = self.exercise_publish(fail_push=True)
-        self.assertEqual(len([cmd for cmd in commands if cmd[1] == 'push']), 2)
+        self.assertEqual(len([cmd for cmd in commands if cmd[1] == 'push']), 4)
         self.assertFalse(any(':latest' in part for cmd in commands for part in cmd))
         self.assertEqual(commands[-1], ['docker', 'logout', 'registry.test'])
 
