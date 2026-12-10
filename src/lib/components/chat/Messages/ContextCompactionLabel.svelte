@@ -3,7 +3,8 @@
 	import Collapsible from '$lib/components/common/Collapsible.svelte';
 	import Spinner from '$lib/components/common/Spinner.svelte';
 	import { toast } from 'svelte-sonner';
-	import { updateChatCompactionSummary } from '$lib/apis/chats';
+	import DeleteConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
+	import { deleteChatCompactionSummary, updateChatCompactionSummary } from '$lib/apis/chats';
 
 	const i18n = getContext<typeof import('$lib/i18n').default>('i18n');
 
@@ -15,10 +16,16 @@
 	export let compactionId = '';
 	export let editable = false;
 	export let onSave: (summary: string) => Promise<void> = async () => {};
+	export let onDelete: (
+		summary: string | null,
+		compactionId: string
+	) => Promise<void> = async () => {};
 
 	let editing = false;
 	let editedSummary = '';
 	let saving = false;
+	let showDeleteConfirm = false;
+	let deleteError = '';
 
 	const saveSummary = async () => {
 		const value = editedSummary.trim();
@@ -39,6 +46,31 @@
 		} catch (error) {
 			console.error(error);
 			toast.error($i18n.t('Failed to save compaction summary'));
+		} finally {
+			saving = false;
+		}
+	};
+
+	const deleteSummary = async () => {
+		if (saving) return;
+		saving = true;
+		deleteError = '';
+		try {
+			const result = await deleteChatCompactionSummary(
+				localStorage.token,
+				chatId,
+				checkpointMessageId,
+				compactionId
+			);
+			const restoredSummary = result?.context_summary ?? null;
+			await onDelete(restoredSummary, compactionId);
+			summary = restoredSummary ?? '';
+			showDeleteConfirm = false;
+			toast.success($i18n.t('Compaction summary deleted'));
+		} catch (error) {
+			console.error(error);
+			showDeleteConfirm = false;
+			toast.error(String(error));
 		} finally {
 			saving = false;
 		}
@@ -95,19 +127,37 @@
 					<div class="whitespace-pre-wrap break-words">{summary}</div>
 					{#if editable && chatId && checkpointMessageId}
 						<div class="mt-2 flex justify-end">
-							<button
-								class="rounded-lg px-2 py-1 text-xs text-base-400 hover:bg-base-100 hover:text-base-600 dark:hover:bg-base-800 dark:hover:text-base-300"
-								on:click={() => {
-									editedSummary = summary;
-									editing = true;
-								}}>{$i18n.t('Edit')}</button
-							>
+							<div class="flex gap-2">
+								<button
+									class="rounded-lg px-2 py-1 text-xs text-base-400 hover:bg-base-100 hover:text-base-600 dark:hover:bg-base-800 dark:hover:text-base-300"
+									on:click={() => {
+										editedSummary = summary;
+										editing = true;
+									}}>{$i18n.t('Edit')}</button
+								>
+								<button
+									class="rounded-lg px-2 py-1 text-xs text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30"
+									on:click={() => {
+										deleteError = '';
+										showDeleteConfirm = true;
+									}}>{$i18n.t('Delete')}</button
+								>
+							</div>
 						</div>
 					{/if}
 				{/if}
 			</div>
 		</Collapsible>
 	</div>
+	<DeleteConfirmDialog
+		bind:show={showDeleteConfirm}
+		title={$i18n.t('Delete compaction summary?')}
+		message={$i18n.t(
+			'Deleting this summary restores the previous checkpoint, or sends the original history again if there is no earlier summary.'
+		)}
+		confirmLabel={$i18n.t('Delete')}
+		onConfirm={deleteSummary}
+	/>
 {:else}
 	<div class={rowClass}>
 		<span>{$i18n.t('Context compacted')}</span>

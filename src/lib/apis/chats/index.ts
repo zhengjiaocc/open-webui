@@ -1456,6 +1456,28 @@ export const updateChatCompactionSummary = async (
 	return res.json();
 };
 
+export const deleteChatCompactionSummary = async (
+	token: string,
+	id: string,
+	messageId: string,
+	compactionId?: string
+) => {
+	const res = await fetch(
+		`${WEBUI_API_BASE_URL}/chats/${id}/messages/${messageId}/context-summary`,
+		{
+			method: 'DELETE',
+			headers: {
+				Accept: 'application/json',
+				'Content-Type': 'application/json',
+				...(token && { authorization: `Bearer ${token}` })
+			},
+			body: JSON.stringify({ compaction_id: compactionId })
+		}
+	);
+	if (!res.ok) throw getErrorDetail(await res.json());
+	return res.json();
+};
+
 export const deleteChatMessageById = async (token: string, id: string, messageId: string) => {
 	let error = null;
 

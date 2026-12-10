@@ -1787,6 +1787,10 @@ class CompactionSummaryForm(BaseModel):
     compaction_id: str | None = None
 
 
+class CompactionSummaryDeleteForm(BaseModel):
+    compaction_id: str | None = None
+
+
 @router.post('/{id}/messages/{message_id}/context-summary', response_model=bool)
 async def update_chat_compaction_summary(
     request: Request,
@@ -1861,6 +1865,92 @@ async def update_chat_compaction_summary(
             }
         )
     return True
+
+
+@router.delete('/{id}/messages/{message_id}/context-summary', response_model=dict)
+async def delete_chat_compaction_summary(
+    request: Request,
+    id: str,
+    message_id: str,
+    form_data: CompactionSummaryDeleteForm | None = None,
+    user=Depends(get_verified_user),
+    db: AsyncSession = Depends(get_async_session),
+):
+    """Remove one compaction summary and restore the previous checkpoint, if any."""
+    chat = await Chats.get_accessible_chat_by_id(id, user, db=db)
+    if not chat or not await Chats.has_chat_access(id, user, db=db, permission='write', chat=chat):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=ERROR_MESSAGES.ACCESS_PROHIBITED)
+
+    message = await Chats.get_message_by_id_and_message_id(id, message_id)
+    if not message or not (message.get('contextSummary') or message.get('context_summary')):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.NOT_FOUND)
+
+    meta = dict(message.get('meta') or {})
+    records = list(meta.get('contextCompactions') or [])
+    requested_id = form_data.compaction_id if form_data else None
+    if not requested_id and records:
+        requested_id = (records[-1].get('compaction') or {}).get('id')
+    record_index = next(
+        (
+            index
+            for index, record in enumerate(records)
+            if (record.get('compaction') or {}).get('id') == requested_id
+        ),
+        None,
+    ) if requested_id else (len(records) - 1 if records else None)
+    if records and record_index is None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail='Compaction checkpoint changed')
+
+    deleted_id = requested_id
+    if record_index is not None:
+        deleted = records.pop(record_index)
+        deleted_id = (deleted.get('compaction') or {}).get('id') or requested_id
+    if records:
+        meta['contextCompactions'] = records
+        next_summary = records[-1].get('summary') or None
+    else:
+        meta.pop('contextCompactions', None)
+        next_summary = None
+    updated = await Chats.upsert_message_to_chat_by_id_and_message_id(
+        id, message_id, {'contextSummary': next_summary, 'meta': meta}, touch=False
+    )
+    if updated is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.NOT_FOUND)
+
+    if deleted_id:
+        messages = await Chats.get_messages_map_by_chat_id(id) or {}
+        for related_id, related_message in messages.items():
+            output = related_message.get('output') or []
+            filtered = [
+                item
+                for item in output
+                if not (
+                    item.get('type') == 'open_webui:context_compaction'
+                    and (item.get('compaction') or {}).get('id') == deleted_id
+                )
+            ]
+            if len(filtered) != len(output):
+                await Chats.upsert_message_to_chat_by_id_and_message_id(
+                    id, related_id, {'output': filtered}, touch=False
+                )
+
+    event_emitter = await get_event_emitter(
+        {'user_id': chat.user_id, 'chat_id': id, 'message_id': message_id}, False
+    )
+    if event_emitter:
+        await event_emitter(
+            {
+                'type': 'context_compaction_summary_updated',
+                'data': {
+                    'checkpoint_message_id': message_id,
+                    'context_summary': next_summary,
+                    'context_compactions': records,
+                    'compaction_id': deleted_id,
+                    'deleted': True,
+                },
+            }
+        )
+    return {'context_summary': next_summary}
 
 
 @router.post('/{id}/messages/{message_id}', response_model=ChatResponse | None)

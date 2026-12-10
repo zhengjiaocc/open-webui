@@ -214,6 +214,21 @@
 						history.messages[messageId] = { ...saved };
 					}
 				}}
+				onDelete={async (restoredSummary, compactionId) => {
+					message.contextSummary = restoredSummary;
+					const saved = history.messages[messageId];
+					if (saved) {
+						saved.contextSummary = restoredSummary;
+						if (saved.meta?.contextCompactions) {
+							saved.meta.contextCompactions = saved.meta.contextCompactions.filter(
+								(record) => record.compaction?.id !== compactionId
+							);
+						}
+						if (!restoredSummary && saved.meta) delete saved.meta.contextCompactions;
+						history.messages[messageId] = { ...saved };
+						history = { ...history, messages: { ...history.messages } };
+					}
+				}}
 			/>
 		{/if}
 
