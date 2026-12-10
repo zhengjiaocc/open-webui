@@ -803,6 +803,8 @@
 	"Compaction occurred during the last reply.": "上次回复期间触发过压缩。",
 	"Compaction Settings": "压缩配置",
 	"Compaction summary": "压缩摘要",
+	"Compaction summary saved": "压缩摘要已保存",
+	"Failed to save compaction summary": "压缩摘要保存失败",
 	"Compaction threshold reached; compaction is expected on the next request.": "已达到压缩阈值，预计下次请求时触发压缩。",
 	"Compare": "比较",
 	"Compare files": "比较文件",

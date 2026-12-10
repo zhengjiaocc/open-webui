@@ -252,6 +252,19 @@ class CompactionVisibilityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(records[1]['timestamp'], 1234567890)
         self.assertFalse(records[1]['timestamp_is_boundary'])
 
+    async def test_default_compaction_prompt_preserves_value_discussion_and_resume_state(self):
+        source = Path(__file__).resolve().parents[1] / 'open_webui/utils/context_compaction.py'
+        module = ast.parse(source.read_text(encoding='utf-8'))
+        assignment = next(
+            node for node in module.body if isinstance(node, ast.Assign)
+            and any(isinstance(target, ast.Name) and target.id == 'DEFAULT_CONTEXT_COMPACTION_PROMPT'
+                    for target in node.targets)
+        )
+        prompt = ast.literal_eval(assignment.value)
+        self.assertIn('价值观与重要讨论轨迹', prompt)
+        self.assertIn('Previous Summary', prompt)
+        self.assertIn('{{RECENT_MESSAGES}}', prompt)
+
     async def test_details_follow_the_selected_branch_and_show_current_prompt_without_rendering_chat(self):
         configs = [
             ({'compact_prompt_template': 'CUSTOM'}, 'GLOBAL', 'chat', 'CUSTOM'),

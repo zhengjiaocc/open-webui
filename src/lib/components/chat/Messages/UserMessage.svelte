@@ -198,7 +198,23 @@
 		{/if}
 
 		{#if message.contextSummary}
-			<ContextCompactionLabel summary={message.contextSummary} {compactPreview} />
+			<ContextCompactionLabel
+				summary={message.contextSummary}
+				{compactPreview}
+				{chatId}
+				checkpointMessageId={messageId}
+				editable={!readOnly || writeAccess}
+				onSave={async (summary) => {
+					message.contextSummary = summary;
+					const saved = history.messages[messageId];
+					if (saved) {
+						saved.contextSummary = summary;
+						const records = saved.meta?.contextCompactions;
+						if (records?.length) records[records.length - 1].summary = summary;
+						history.messages[messageId] = { ...saved };
+					}
+				}}
+			/>
 		{/if}
 
 		<div class="chat-{message.role} w-full min-w-full">

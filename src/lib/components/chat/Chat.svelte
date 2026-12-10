@@ -2171,6 +2171,29 @@
 					}
 				} else if (type === 'chat:request_context') {
 					message.meta = { ...message.meta, request_context: data };
+				} else if (type === 'context_compaction_summary_updated') {
+					const { checkpoint_message_id, context_summary, compaction_id } = data;
+					const checkpoint = history.messages[checkpoint_message_id];
+					if (checkpoint) {
+						checkpoint.contextSummary = context_summary;
+						const records = checkpoint.meta?.contextCompactions;
+						const record = records?.find((item) => item.compaction?.id === compaction_id);
+						if (record) record.summary = context_summary;
+						history.messages[checkpoint_message_id] = { ...checkpoint };
+					}
+					if (compaction_id) {
+						for (const item of Object.values(history.messages)) {
+							for (const output of item.output ?? []) {
+								if (
+									output.type === 'open_webui:context_compaction' &&
+									output.compaction?.id === compaction_id
+								) {
+									output.summary = context_summary;
+								}
+							}
+						}
+						history = { ...history };
+					}
 				} else if (type === 'context_compaction') {
 					if (data?.checkpoint_message_id && history.messages[data.checkpoint_message_id]) {
 						history.messages[data.checkpoint_message_id].contextSummary = data.context_summary;

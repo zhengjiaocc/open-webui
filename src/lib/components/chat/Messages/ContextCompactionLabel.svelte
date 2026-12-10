@@ -2,12 +2,47 @@
 	import { getContext } from 'svelte';
 	import Collapsible from '$lib/components/common/Collapsible.svelte';
 	import Spinner from '$lib/components/common/Spinner.svelte';
+	import { toast } from 'svelte-sonner';
+	import { updateChatCompactionSummary } from '$lib/apis/chats';
 
 	const i18n = getContext<typeof import('$lib/i18n').default>('i18n');
 
 	export let summary = '';
 	export let status: 'in_progress' | 'failed' | undefined = undefined;
 	export let compactPreview = false;
+	export let chatId = '';
+	export let checkpointMessageId = '';
+	export let compactionId = '';
+	export let editable = false;
+	export let onSave: (summary: string) => Promise<void> = async () => {};
+
+	let editing = false;
+	let editedSummary = '';
+	let saving = false;
+
+	const saveSummary = async () => {
+		const value = editedSummary.trim();
+		if (!value || saving) return;
+		saving = true;
+		try {
+			await updateChatCompactionSummary(
+				localStorage.token,
+				chatId,
+				checkpointMessageId,
+				value,
+				compactionId
+			);
+			await onSave(value);
+			summary = value;
+			editing = false;
+			toast.success($i18n.t('Compaction summary saved'));
+		} catch (error) {
+			console.error(error);
+			toast.error($i18n.t('Failed to save compaction summary'));
+		} finally {
+			saving = false;
+		}
+	};
 
 	$: rowClass = `flex w-full min-w-0 items-center gap-1.5 pt-0.5 pb-0.5 ${
 		compactPreview ? 'text-xs' : 'text-[0.90625rem]'
@@ -38,7 +73,38 @@
 				aria-label={$i18n.t('Compaction summary')}
 				class="my-1.5 max-h-80 overflow-y-auto whitespace-pre-wrap break-words text-xs leading-5 text-base-600 dark:text-base-300"
 			>
-				{summary}
+				{#if editing}
+					<textarea
+						bind:value={editedSummary}
+						aria-label={$i18n.t('Compaction summary')}
+						class="min-h-48 w-full resize-y rounded-lg border border-base-200 bg-base-50 p-3 text-xs leading-5 text-base-700 outline-none focus:border-base-400 dark:border-base-800 dark:bg-base-950 dark:text-base-200"
+					></textarea>
+					<div class="mt-2 flex justify-end gap-2">
+						<button
+							class="rounded-lg px-3 py-1.5 text-xs text-base-500 hover:bg-base-100 dark:hover:bg-base-800"
+							disabled={saving}
+							on:click={() => (editing = false)}>{$i18n.t('Cancel')}</button
+						>
+						<button
+							class="rounded-lg bg-black px-3 py-1.5 text-xs text-white hover:bg-gray-800 disabled:opacity-50 dark:bg-white dark:text-black"
+							disabled={saving || !editedSummary.trim()}
+							on:click={saveSummary}>{saving ? $i18n.t('Saving...') : $i18n.t('Save')}</button
+						>
+					</div>
+				{:else}
+					<div class="whitespace-pre-wrap break-words">{summary}</div>
+					{#if editable && chatId && checkpointMessageId}
+						<div class="mt-2 flex justify-end">
+							<button
+								class="rounded-lg px-2 py-1 text-xs text-base-400 hover:bg-base-100 hover:text-base-600 dark:hover:bg-base-800 dark:hover:text-base-300"
+								on:click={() => {
+									editedSummary = summary;
+									editing = true;
+								}}>{$i18n.t('Edit')}</button
+							>
+						</div>
+					{/if}
+				{/if}
 			</div>
 		</Collapsible>
 	</div>

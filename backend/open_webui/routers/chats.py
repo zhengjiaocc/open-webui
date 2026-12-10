@@ -1782,6 +1782,87 @@ class MessageForm(BaseModel):
     voice: dict | None = None
 
 
+class CompactionSummaryForm(BaseModel):
+    summary: str = Field(max_length=200000)
+    compaction_id: str | None = None
+
+
+@router.post('/{id}/messages/{message_id}/context-summary', response_model=bool)
+async def update_chat_compaction_summary(
+    request: Request,
+    id: str,
+    message_id: str,
+    form_data: CompactionSummaryForm,
+    user=Depends(get_verified_user),
+    db: AsyncSession = Depends(get_async_session),
+):
+    """Update the active context-compaction checkpoint on a chat message."""
+    chat = await Chats.get_accessible_chat_by_id(id, user, db=db)
+    if not chat or not await Chats.has_chat_access(id, user, db=db, permission='write', chat=chat):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=ERROR_MESSAGES.ACCESS_PROHIBITED)
+
+    message = await Chats.get_message_by_id_and_message_id(id, message_id)
+    if not message or not (message.get('contextSummary') or message.get('context_summary')):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.NOT_FOUND)
+
+    summary = form_data.summary.strip()
+    if not summary:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='Summary cannot be empty')
+
+    meta = dict(message.get('meta') or {})
+    records = list(meta.get('contextCompactions') or [])
+    compaction_id = form_data.compaction_id
+    if records:
+        if not compaction_id:
+            compaction_id = (records[-1].get('compaction') or {}).get('id')
+        record_index = next(
+            (index for index, record in enumerate(records) if (record.get('compaction') or {}).get('id') == compaction_id),
+            None,
+        ) if compaction_id else len(records) - 1
+        if record_index is None:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail='Compaction checkpoint changed')
+        records[record_index] = {**records[record_index], 'summary': summary}
+        meta['contextCompactions'] = records
+    updated = await Chats.upsert_message_to_chat_by_id_and_message_id(
+        id, message_id, {'contextSummary': summary, 'meta': meta}, touch=False
+    )
+    if updated is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.NOT_FOUND)
+
+    if compaction_id:
+        messages = await Chats.get_messages_map_by_chat_id(id) or {}
+        for related_id, related_message in messages.items():
+            output = related_message.get('output') or []
+            changed = False
+            for item in output:
+                if (
+                    item.get('type') == 'open_webui:context_compaction'
+                    and (item.get('compaction') or {}).get('id') == compaction_id
+                ):
+                    item['summary'] = summary
+                    changed = True
+            if changed:
+                await Chats.upsert_message_to_chat_by_id_and_message_id(
+                    id, related_id, {'output': output}, touch=False
+                )
+
+    event_emitter = await get_event_emitter(
+        {'user_id': chat.user_id, 'chat_id': id, 'message_id': message_id}, False
+    )
+    if event_emitter:
+        await event_emitter(
+            {
+                'type': 'context_compaction_summary_updated',
+                'data': {
+                    'checkpoint_message_id': message_id,
+                    'context_summary': summary,
+                    'compaction_id': compaction_id,
+                },
+            }
+        )
+    return True
+
+
 @router.post('/{id}/messages/{message_id}', response_model=ChatResponse | None)
 async def update_chat_message_by_id(
     request: Request,
