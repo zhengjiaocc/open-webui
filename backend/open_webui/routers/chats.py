@@ -1819,10 +1819,18 @@ async def update_chat_compaction_summary(
     if records:
         if not compaction_id:
             compaction_id = (records[-1].get('compaction') or {}).get('id')
-        record_index = next(
-            (index for index, record in enumerate(records) if (record.get('compaction') or {}).get('id') == compaction_id),
-            None,
-        ) if compaction_id else len(records) - 1
+        record_index = (
+            next(
+                (
+                    index
+                    for index, record in enumerate(records)
+                    if (record.get('compaction') or {}).get('id') == compaction_id
+                ),
+                None,
+            )
+            if compaction_id
+            else len(records) - 1
+        )
         if record_index is None:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail='Compaction checkpoint changed')
         records[record_index] = {**records[record_index], 'summary': summary}
@@ -1846,13 +1854,9 @@ async def update_chat_compaction_summary(
                     item['summary'] = summary
                     changed = True
             if changed:
-                await Chats.upsert_message_to_chat_by_id_and_message_id(
-                    id, related_id, {'output': output}, touch=False
-                )
+                await Chats.upsert_message_to_chat_by_id_and_message_id(id, related_id, {'output': output}, touch=False)
 
-    event_emitter = await get_event_emitter(
-        {'user_id': chat.user_id, 'chat_id': id, 'message_id': message_id}, False
-    )
+    event_emitter = await get_event_emitter({'user_id': chat.user_id, 'chat_id': id, 'message_id': message_id}, False)
     if event_emitter:
         await event_emitter(
             {
@@ -1890,14 +1894,18 @@ async def delete_chat_compaction_summary(
     requested_id = form_data.compaction_id if form_data else None
     if not requested_id and records:
         requested_id = (records[-1].get('compaction') or {}).get('id')
-    record_index = next(
-        (
-            index
-            for index, record in enumerate(records)
-            if (record.get('compaction') or {}).get('id') == requested_id
-        ),
-        None,
-    ) if requested_id else (len(records) - 1 if records else None)
+    record_index = (
+        next(
+            (
+                index
+                for index, record in enumerate(records)
+                if (record.get('compaction') or {}).get('id') == requested_id
+            ),
+            None,
+        )
+        if requested_id
+        else (len(records) - 1 if records else None)
+    )
     if records and record_index is None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail='Compaction checkpoint changed')
 
@@ -1934,9 +1942,7 @@ async def delete_chat_compaction_summary(
                     id, related_id, {'output': filtered}, touch=False
                 )
 
-    event_emitter = await get_event_emitter(
-        {'user_id': chat.user_id, 'chat_id': id, 'message_id': message_id}, False
-    )
+    event_emitter = await get_event_emitter({'user_id': chat.user_id, 'chat_id': id, 'message_id': message_id}, False)
     if event_emitter:
         await event_emitter(
             {

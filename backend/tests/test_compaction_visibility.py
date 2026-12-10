@@ -256,9 +256,13 @@ class CompactionVisibilityTests(unittest.IsolatedAsyncioTestCase):
         source = Path(__file__).resolve().parents[1] / 'open_webui/utils/context_compaction.py'
         module = ast.parse(source.read_text(encoding='utf-8'))
         assignment = next(
-            node for node in module.body if isinstance(node, ast.Assign)
-            and any(isinstance(target, ast.Name) and target.id == 'DEFAULT_CONTEXT_COMPACTION_PROMPT'
-                    for target in node.targets)
+            node
+            for node in module.body
+            if isinstance(node, ast.Assign)
+            and any(
+                isinstance(target, ast.Name) and target.id == 'DEFAULT_CONTEXT_COMPACTION_PROMPT'
+                for target in node.targets
+            )
         )
         prompt = ast.literal_eval(assignment.value)
         self.assertIn('价值观与重要讨论轨迹', prompt)

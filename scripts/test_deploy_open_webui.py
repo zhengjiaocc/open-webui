@@ -92,8 +92,9 @@ class DeploymentTests(unittest.TestCase):
                 patch.object(
                     deploy.subprocess,
                     'run',
-                    side_effect=lambda command, **_kwargs: called.append(command)
-                    or subprocess.CompletedProcess(command, 0),
+                    side_effect=lambda command, **_kwargs: (
+                        called.append(command) or subprocess.CompletedProcess(command, 0)
+                    ),
                 ),
                 patch.object(sys, 'argv', args),
                 patch.object(sys, 'stdin', io.StringIO('registry password')),

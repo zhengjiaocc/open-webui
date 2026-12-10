@@ -124,9 +124,19 @@ def deploy(args):
         env_file.chmod(0o600)
         run(['docker', 'rm', '-f', CONTAINER], stdout=subprocess.DEVNULL)
         command = [
-            'docker', 'run', '-d', '--name', CONTAINER, '--restart', 'unless-stopped',
-            '-p', '3001:8080', '--env-file', str(env_file),
-            '-v', f'{VOLUME}:{DATA_PATH}',
+            'docker',
+            'run',
+            '-d',
+            '--name',
+            CONTAINER,
+            '--restart',
+            'unless-stopped',
+            '-p',
+            '3001:8080',
+            '--env-file',
+            str(env_file),
+            '-v',
+            f'{VOLUME}:{DATA_PATH}',
         ]
         for host in existing['HostConfig'].get('ExtraHosts') or []:
             command += ['--add-host', host]
@@ -143,11 +153,7 @@ def deploy(args):
     # Remove superseded production tags only after the replacement is healthy.
     repository = args.image.rsplit(':', 1)[0]
     container_ids = subprocess.check_output(['docker', 'ps', '-aq'], text=True).splitlines()
-    used_image_ids = {
-        inspect('container', container_id)['Image']
-        for container_id in container_ids
-        if container_id
-    }
+    used_image_ids = {inspect('container', container_id)['Image'] for container_id in container_ids if container_id}
     for line in subprocess.check_output(
         ['docker', 'images', '--format', '{{.Repository}}:{{.Tag}}', repository], text=True
     ).splitlines():
