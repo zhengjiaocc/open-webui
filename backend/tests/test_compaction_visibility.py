@@ -409,13 +409,14 @@ class CompactionVisibilityTests(unittest.IsolatedAsyncioTestCase):
                 self.status_code = status_code
 
         access = AsyncMock(return_value=None)
+        write_access = AsyncMock(return_value=False)
         details = AsyncMock(return_value={'count': 9})
         ns = {
             'Depends': lambda value: None,
             'get_verified_user': None,
             'get_async_session': None,
             'AsyncSession': object,
-            'Chats': SimpleNamespace(get_accessible_chat_by_id=access),
+            'Chats': SimpleNamespace(get_accessible_chat_by_id=access, has_chat_access=write_access),
             'get_chat_compaction_details': details,
             'HTTPException': HTTPError,
         }
@@ -424,9 +425,17 @@ class CompactionVisibilityTests(unittest.IsolatedAsyncioTestCase):
             await ns['get_compactions_by_chat_id']('chat', 'message', user=SimpleNamespace(id='other'))
         self.assertEqual(rejected.exception.status_code, 404)
         details.assert_not_awaited()
+        write_access.assert_not_awaited()
         access.return_value = SimpleNamespace(id='chat')
-        self.assertEqual((await ns['get_compactions_by_chat_id']('chat', 'message'))['count'], 9)
+        viewer = SimpleNamespace(id='viewer')
+        result = await ns['get_compactions_by_chat_id']('chat', 'message', user=viewer)
+        self.assertEqual(result['count'], 9)
+        self.assertFalse(result['can_edit'])
+        write_access.assert_awaited_once_with('chat', viewer, db=None, permission='write', chat=access.return_value)
         details.assert_awaited_once_with(access.return_value, 'message')
+        write_access.return_value = True
+        result = await ns['get_compactions_by_chat_id']('chat', 'message', user=viewer)
+        self.assertTrue(result['can_edit'])
 
 
 if __name__ == '__main__':

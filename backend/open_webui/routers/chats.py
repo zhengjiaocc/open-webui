@@ -1464,7 +1464,9 @@ async def get_compactions_by_chat_id(
     if not chat:
         raise HTTPException(status_code=404, detail='Chat not found')
     try:
-        return await get_chat_compaction_details(chat, current_id)
+        details = await get_chat_compaction_details(chat, current_id)
+        details['can_edit'] = await Chats.has_chat_access(id, user, db=db, permission='write', chat=chat)
+        return details
     except ValueError:
         raise HTTPException(status_code=400, detail='Unknown chat branch')
 
