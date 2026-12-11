@@ -130,6 +130,22 @@
 		editingSummary = true;
 	};
 
+	const canManageRecord = (event: CompactionRecord) =>
+		(serverEditable ?? editable) &&
+		isSavedChatId(chatId) &&
+		event.kind === 'checkpoint' &&
+		!!event.message_id &&
+		!!event.compaction?.id;
+
+	const openRecordAction = (event: CompactionRecord, action: 'edit' | 'delete') => {
+		selected = event;
+		selectedTab = 'summary';
+		showCurrentPrompt = false;
+		showDetails = true;
+		if (action === 'edit') startEditSummary();
+		else showDeleteConfirm = true;
+	};
+
 	const saveSelectedSummary = async () => {
 		if (
 			selected?.kind !== 'checkpoint' ||
@@ -232,34 +248,55 @@
 			aria-label={$i18n.t('Compaction history')}
 		>
 			{#each [...events].reverse() as event, index (event.id)}
-				<li>
-					<button
-						type="button"
-						class="w-full rounded-lg border border-base-100 px-2 py-2 text-left leading-5 hover:bg-base-50 dark:border-base-800 dark:hover:bg-base-900"
-						on:click={() => {
-							selected = event;
-							selectedTab = 'summary';
-							showCurrentPrompt = false;
-							showDetails = true;
-						}}
-					>
-						<span class="font-medium">#{events.length - index}</span> · {event.kind === 'tool_loop'
-							? $i18n.t('During tool calls')
-							: $i18n.t('Message checkpoint')}
-						<span class="float-right text-base-500">{$i18n.t('View details')}</span>
-						{#if event.compacted_start_id || event.compacted_end_id}
-							<span class="block truncate text-[0.625rem] text-base-500">
-								{$i18n.t('Messages')}: {messagePreview(
-									event.compacted_start_id || event.compacted_end_id
-								)} → {messagePreview(event.compacted_end_id || event.compacted_start_id)}
-							</span>
-						{/if}
-						<span class="block text-[0.625rem] text-base-500"
-							>{timestamp(event.timestamp)} · {$i18n.t('{{count}} summary characters', {
-								count: event.summary_chars
-							})}</span
+				<li class="rounded-lg border border-base-100 dark:border-base-800">
+					<div class="flex items-start gap-2 p-2">
+						<button
+							type="button"
+							class="min-w-0 flex-1 text-left leading-5 hover:text-base-900 dark:hover:text-base-100"
+							on:click={() => {
+								selected = event;
+								selectedTab = 'summary';
+								showCurrentPrompt = false;
+								showDetails = true;
+							}}
 						>
-					</button>
+							<span class="font-medium">#{events.length - index}</span> · {event.kind ===
+							'tool_loop'
+								? $i18n.t('During tool calls')
+								: $i18n.t('Message checkpoint')}
+							<span class="float-right text-base-500">{$i18n.t('View details')}</span>
+							{#if event.compacted_start_id || event.compacted_end_id}
+								<span class="block truncate text-[0.625rem] text-base-500">
+									{$i18n.t('Messages')}: {messagePreview(
+										event.compacted_start_id || event.compacted_end_id
+									)} → {messagePreview(event.compacted_end_id || event.compacted_start_id)}
+								</span>
+							{/if}
+							<span class="block text-[0.625rem] text-base-500"
+								>{timestamp(event.timestamp)} · {$i18n.t('{{count}} summary characters', {
+									count: event.summary_chars
+								})}</span
+							>
+						</button>
+						{#if canManageRecord(event)}
+							<div class="flex shrink-0 gap-1">
+								<button
+									type="button"
+									class="flex size-9 items-center justify-center rounded-lg border border-base-200 text-base-600 hover:bg-base-100 dark:border-base-700 dark:text-base-300 dark:hover:bg-base-800"
+									aria-label={$i18n.t('Edit')}
+									title={$i18n.t('Edit')}
+									on:click={() => openRecordAction(event, 'edit')}><EditPencil /></button
+								>
+								<button
+									type="button"
+									class="flex size-9 items-center justify-center rounded-lg border border-red-200 text-red-600 hover:bg-red-50 dark:border-red-900 dark:text-red-400 dark:hover:bg-red-950/30"
+									aria-label={$i18n.t('Delete')}
+									title={$i18n.t('Delete')}
+									on:click={() => openRecordAction(event, 'delete')}><Trash /></button
+								>
+							</div>
+						{/if}
+					</div>
 				</li>
 			{:else}
 				<li class="py-2 text-base-500">{$i18n.t('No saved compaction records on this branch.')}</li>
