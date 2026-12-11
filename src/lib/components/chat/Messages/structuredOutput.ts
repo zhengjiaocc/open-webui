@@ -16,6 +16,7 @@ export type OutputItem = {
 	display_label?: string;
 	display_labels?: { running?: string; completed?: string };
 	status?: string;
+	compaction?: { id?: string };
 	hidden?: boolean;
 	tool_id?: string;
 	tool_type?: string;
@@ -87,6 +88,7 @@ export type OutputDisplayItem =
 			type: 'context_compaction';
 			id: string;
 			summary: string;
+			compactionId?: string;
 			status?: 'in_progress' | 'failed';
 	  }
 	| {
@@ -501,6 +503,7 @@ export function buildOutputDisplayItems(output: OutputItem[] = []): OutputDispla
 				type: 'context_compaction',
 				id: item.id ?? `context-compaction-${index}`,
 				summary: typeof item.summary === 'string' ? item.summary : '',
+				compactionId: typeof item.compaction?.id === 'string' ? item.compaction.id : undefined,
 				status: item.status === 'in_progress' || item.status === 'failed' ? item.status : undefined
 			});
 			return;

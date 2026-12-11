@@ -106,6 +106,73 @@
 	/** @type {((code?: string) => void) | null} */
 	export let onOpenArtifacts = null;
 
+	const findCompactionCheckpointId = (compactionId = '') => {
+		if (!history?.messages) return '';
+		for (const [id, message] of Object.entries(history.messages)) {
+			const records = message?.meta?.contextCompactions ?? [];
+			if (!compactionId || records.some((record) => record?.compaction?.id === compactionId))
+				return id;
+		}
+		return '';
+	};
+
+	const updateCompactionHistory = (summary, compactionId = '') => {
+		if (!history?.messages || !compactionId) return;
+		for (const message of Object.values(history.messages)) {
+			const matchesRecord = (record) => record?.compaction?.id === compactionId;
+			if (message.contextSummary && (message.meta?.contextCompactions ?? []).some(matchesRecord)) {
+				message.contextSummary = summary;
+			}
+			if (message.meta?.contextCompactions) {
+				if (summary) {
+					for (const record of message.meta.contextCompactions) {
+						if (matchesRecord(record)) record.summary = summary;
+					}
+				} else {
+					message.meta.contextCompactions = message.meta.contextCompactions.filter(
+						(record) => !matchesRecord(record)
+					);
+					if (!message.meta.contextCompactions.length) delete message.meta.contextCompactions;
+				}
+			}
+			if (message.output) {
+				message.output = summary
+					? message.output.map((item) =>
+							item.type === 'open_webui:context_compaction' && matchesRecord(item)
+								? { ...item, summary }
+								: item
+						)
+					: message.output.filter(
+							(item) => !(item.type === 'open_webui:context_compaction' && matchesRecord(item))
+						);
+			}
+		}
+		history = { ...history, messages: { ...history.messages } };
+	};
+
+	const restoreCompactionHistory = (summary, compactionId = '') => {
+		if (!history?.messages || !compactionId) return;
+		for (const [messageId, message] of Object.entries(history.messages)) {
+			const records = message.meta?.contextCompactions;
+			if (records?.some((record) => record?.compaction?.id === compactionId)) {
+				message.meta.contextCompactions = records.filter(
+					(record) => record?.compaction?.id !== compactionId
+				);
+				if (!message.meta.contextCompactions.length) delete message.meta.contextCompactions;
+				message.contextSummary = summary;
+				if (!message.meta.contextCompactions) delete message.contextSummaryReplyId;
+			}
+			if (message.output) {
+				message.output = message.output.filter(
+					(item) =>
+						!(item.type === 'open_webui:context_compaction' && item.compaction?.id === compactionId)
+				);
+			}
+			history.messages[messageId] = { ...message };
+		}
+		history = { ...history, messages: { ...history.messages } };
+	};
+
 	/** @type {HTMLDivElement | undefined} */
 	let contentContainerElement;
 	/** @type {{ closeHandler: () => void } | undefined} */
@@ -283,6 +350,12 @@
 			{id}
 			{chatId}
 			{messageId}
+			getCompactionCheckpointId={findCompactionCheckpointId}
+			editableCompaction={save}
+			onCompactionSave={async (summary, compactionId) =>
+				updateCompactionHistory(summary, compactionId)}
+			onCompactionDelete={async (summary, compactionId) =>
+				restoreCompactionHistory(summary, compactionId)}
 			{output}
 			{model}
 			{save}

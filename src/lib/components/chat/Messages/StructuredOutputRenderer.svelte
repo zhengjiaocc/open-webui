@@ -24,6 +24,16 @@
 	export let id = '';
 	export let chatId = '';
 	export let messageId = '';
+	export let getCompactionCheckpointId: (compactionId?: string) => string = () => '';
+	export let editableCompaction = false;
+	export let onCompactionSave: (
+		summary: string,
+		compactionId?: string
+	) => Promise<void> = async () => {};
+	export let onCompactionDelete: (
+		summary: string | null,
+		compactionId?: string
+	) => Promise<void> = async () => {};
 	export let output: OutputItem[] = [];
 	export let items: OutputDisplayItem[] | null = null;
 	export let responseStartedAt: number | null = null;
@@ -298,6 +308,14 @@
 				summary={displayItem.summary}
 				status={displayItem.status}
 				{compactPreview}
+				{chatId}
+				checkpointMessageId={getCompactionCheckpointId(displayItem.compactionId)}
+				compactionId={displayItem.compactionId ?? ''}
+				editable={editableCompaction &&
+					!!displayItem.compactionId &&
+					!!getCompactionCheckpointId(displayItem.compactionId)}
+				onSave={(summary) => onCompactionSave(summary, displayItem.compactionId)}
+				onDelete={(summary) => onCompactionDelete(summary, displayItem.compactionId)}
 			/>
 		{/if}
 	{:else}
