@@ -89,6 +89,10 @@ export type CompactionSnapshot = {
 	started_at: number;
 	completed_at?: number;
 	method?: string;
+	compacted_start_id?: string;
+	compacted_end_id?: string;
+	compacted_message_count?: number;
+	checkpoint_message_id?: string;
 };
 
 export type CompactionRecord = {
@@ -100,6 +104,10 @@ export type CompactionRecord = {
 	timestamp?: number;
 	timestamp_is_boundary?: boolean;
 	compaction?: CompactionSnapshot | null;
+	compacted_start_id?: string;
+	compacted_end_id?: string;
+	compacted_message_count?: number;
+	checkpoint_message_id?: string;
 };
 
 export const getCompactionHistory = (messages: ContextMessage[]): CompactionRecord[] => {
@@ -120,13 +128,16 @@ export const getCompactionHistory = (messages: ContextMessage[]): CompactionReco
 			checkpoints.add(record.summary);
 			records.push({
 				id,
-				message_id: message.id,
+				message_id: snapshot?.checkpoint_message_id ?? message.id,
 				kind: 'checkpoint',
 				summary: record.summary,
 				summary_chars: record.summary.length,
 				timestamp: snapshot?.completed_at ?? message.timestamp,
 				timestamp_is_boundary: !snapshot?.completed_at,
-				compaction: snapshot
+				compaction: snapshot,
+				compacted_start_id: snapshot?.compacted_start_id,
+				compacted_end_id: snapshot?.compacted_end_id,
+				compacted_message_count: snapshot?.compacted_message_count
 			});
 		}
 		for (const [index, item] of ((message.output ?? []) as CompactionItem[]).entries()) {
@@ -145,13 +156,16 @@ export const getCompactionHistory = (messages: ContextMessage[]): CompactionReco
 			seen.add(id);
 			records.push({
 				id,
-				message_id: message.id,
+				message_id: item.compaction?.checkpoint_message_id ?? message.id,
 				kind: item.call_id ? 'tool_loop' : 'automatic',
 				summary: item.summary,
 				summary_chars: item.summary.length,
 				timestamp: item.compaction?.completed_at ?? message.timestamp,
 				timestamp_is_boundary: !item.compaction?.completed_at,
-				compaction: item.compaction
+				compaction: item.compaction,
+				compacted_start_id: item.compaction?.compacted_start_id,
+				compacted_end_id: item.compaction?.compacted_end_id,
+				compacted_message_count: item.compaction?.compacted_message_count
 			});
 		}
 		return records;

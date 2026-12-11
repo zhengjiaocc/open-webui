@@ -27,6 +27,7 @@
 	export let queuedCount = 0;
 	export let todoCount = 0;
 	export let onCompact: (() => void) | undefined = undefined;
+	export let canEditCompaction = false;
 
 	let show = false;
 	let children: ChatChild[] = [];
@@ -147,6 +148,7 @@
 			{manualCompacting}
 			{manualCompactionFailed}
 			{contextUsage}
+			{canEditCompaction}
 			{queuedCount}
 			{todoCount}
 			{chatId}

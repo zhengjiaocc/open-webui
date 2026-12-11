@@ -287,11 +287,16 @@ async def compact_messages(
         metadata['context_compaction_failed'] = failure.detail
         raise failure from error
     snapshot['completed_at'] = time.time()
+    if split.compacted:
+        snapshot['compacted_start_id'] = split.compacted[0].get('id')
+        snapshot['compacted_end_id'] = split.compacted[-1].get('id')
+        snapshot['compacted_message_count'] = len(split.compacted)
     metadata['last_compaction'] = snapshot
 
     chat_id = metadata.get('chat_id')
     checkpoint = split.messages[0]
     checkpoint_message_id = checkpoint.get('id') or metadata.get('user_message_id') or metadata.get('message_id')
+    snapshot['checkpoint_message_id'] = checkpoint_message_id
     # Usage reported up to the reply before this turn was counted before the summary.
     reply_id = (metadata.get('user_message') or {}).get('parentId')
     # Only whole-turn user boundaries correspond to persisted chat checkpoints.
@@ -389,6 +394,9 @@ async def compact_chat_branch(request, user, chat: Any, model_id: str, models: d
     except Exception as error:
         raise compaction_error(error, snapshot.get('model')) from error
     snapshot['completed_at'] = time.time()
+    snapshot['compacted_start_id'] = compacted[0].get('id')
+    snapshot['compacted_end_id'] = compacted[-1].get('id')
+    snapshot['compacted_message_count'] = len(compacted)
     await _save_compaction_checkpoint(chat.id, current_id, new_summary, snapshot)
 
     return {
@@ -442,6 +450,7 @@ async def _save_compaction_checkpoint(
     previous = _get_context_summary_from_message(message)
     if previous and not records:
         records.append({'summary': previous})  # legacy, explicitly lacks a prompt snapshot
+    snapshot = {**snapshot, 'checkpoint_message_id': message_id}
     records.append({'summary': summary, 'compaction': dict(snapshot)})
     meta['contextCompactions'] = records
     await Chats.upsert_message_to_chat_by_id_and_message_id(

@@ -6497,6 +6497,7 @@
 		manualCompacting={compacting && compactingChatId === $chatId}
 		manualCompactionFailed={manualCompactionFailed && compactingChatId === $chatId}
 		{contextUsage}
+		canEditCompaction={!isShared || !!chat?.write_access}
 		queuedCount={messageQueue.length}
 		todoCount={chatTodos.length}
 		onCompact={contextCompactionEnabled && !streaming && !runIds?.length
@@ -7019,6 +7020,7 @@
 										bind:dragged
 										{dropzoneId}
 										chatId={$chatId}
+										canEditCompaction={!isShared || !!chat?.write_access}
 										{contextUsage}
 										{contextCompactionEnabled}
 										manualCompacting={compacting && compactingChatId === $chatId}
@@ -7153,6 +7155,7 @@
 										bind:dragged
 										{dropzoneId}
 										chatId={$chatId}
+										canEditCompaction={!isShared || !!chat?.write_access}
 										{contextUsage}
 										{contextCompactionEnabled}
 										manualCompacting={compacting && compactingChatId === $chatId}

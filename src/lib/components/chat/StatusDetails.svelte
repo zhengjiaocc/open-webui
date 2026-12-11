@@ -17,6 +17,7 @@
 	export let chatId = '';
 	export let onCompact: (() => void) | undefined = undefined;
 	export let showContextDetails = true;
+	export let canEditCompaction = false;
 
 	export let history: ContextHistory = { currentId: null, messages: {} };
 	export let params: Record<string, unknown> = {};
@@ -243,6 +244,12 @@
 						? $i18n.t('Context compacted')
 						: $i18n.t('Context not compacted')}
 		</div>
-		<CompactionDetails {chatId} currentId={history.currentId} {messages} {params} />
+		<CompactionDetails
+			{chatId}
+			currentId={history.currentId}
+			{messages}
+			{params}
+			editable={canEditCompaction}
+		/>
 	{/if}
 </div>

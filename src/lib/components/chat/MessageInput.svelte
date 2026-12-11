@@ -175,6 +175,7 @@
 	export let disabled = false;
 	export let contextUsage = null;
 	export let contextCompactionEnabled = false;
+	export let canEditCompaction = false;
 	export let manualCompacting = false;
 	export let manualCompactionFailed = false;
 	export let embedded = false;
@@ -2224,6 +2225,7 @@
 										queuedCount={messageQueue.length}
 										todoCount={chatTodos.length}
 										{chatId}
+										{canEditCompaction}
 										showContextDetails={false}
 									/>
 								</div>

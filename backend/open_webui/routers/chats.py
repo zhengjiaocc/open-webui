@@ -1816,6 +1816,7 @@ async def update_chat_compaction_summary(
     meta = dict(message.get('meta') or {})
     records = list(meta.get('contextCompactions') or [])
     compaction_id = form_data.compaction_id
+    active_summary = message.get('contextSummary') or message.get('context_summary')
     if records:
         if not compaction_id:
             compaction_id = (records[-1].get('compaction') or {}).get('id')
@@ -1834,9 +1835,11 @@ async def update_chat_compaction_summary(
         if record_index is None:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail='Compaction checkpoint changed')
         records[record_index] = {**records[record_index], 'summary': summary}
+        if record_index == len(records) - 1:
+            active_summary = summary
         meta['contextCompactions'] = records
     updated = await Chats.upsert_message_to_chat_by_id_and_message_id(
-        id, message_id, {'contextSummary': summary, 'meta': meta}, touch=False
+        id, message_id, {'contextSummary': active_summary or summary, 'meta': meta}, touch=False
     )
     if updated is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.NOT_FOUND)
@@ -1863,7 +1866,7 @@ async def update_chat_compaction_summary(
                 'type': 'context_compaction_summary_updated',
                 'data': {
                     'checkpoint_message_id': message_id,
-                    'context_summary': summary,
+                    'context_summary': active_summary or summary,
                     'compaction_id': compaction_id,
                 },
             }

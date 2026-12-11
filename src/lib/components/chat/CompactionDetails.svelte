@@ -4,6 +4,9 @@
 	import type { i18n as I18n } from 'i18next';
 	import { WEBUI_API_BASE_URL } from '$lib/constants';
 	import { isSavedChatId } from '$lib/utils/chatId';
+	import { toast } from 'svelte-sonner';
+	import ConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
+	import { deleteChatCompactionSummary, updateChatCompactionSummary } from '$lib/apis/chats';
 	import {
 		getCompactionHistory,
 		type CompactionRecord,
@@ -19,6 +22,7 @@
 	export let currentId: string | null = null;
 	export let messages: ContextMessage[] = [];
 	export let params: Record<string, unknown> = {};
+	export let editable = false;
 	let events: CompactionRecord[] = [];
 	let prompt: { source: string; template: string } | null = null;
 	let loading = false;
@@ -29,6 +33,10 @@
 	let selected: CompactionRecord | null = null;
 	let selectedTab: 'summary' | 'prompt' = 'summary';
 	let showCurrentPrompt = false;
+	let editingSummary = false;
+	let editedSummary = '';
+	let savingSummary = false;
+	let showDeleteConfirm = false;
 	$: key = show
 		? `${chatId}:${currentId}:${getCompactionHistory(messages)
 				.map((event) => `${event.id}:${event.summary_chars}`)
@@ -81,6 +89,87 @@
 		value
 			? new Date(value > 1e12 ? value : value * 1000).toLocaleString($i18n.language)
 			: $i18n.t('unknown');
+
+	const messagePreview = (messageId?: string) => {
+		if (!messageId) return '';
+		const message = messages.find((entry) => entry.id === messageId);
+		if (!message) return messageId;
+		const content =
+			typeof message.content === 'string' ? message.content.replace(/\s+/g, ' ').trim() : '';
+		return `${message.role === 'assistant' ? $i18n.t('Assistant') : $i18n.t('You')}: ${content.slice(0, 100)}${content.length > 100 ? '…' : ''}`;
+	};
+
+	const refreshEvents = async () => {
+		generation++;
+		await load(generation);
+	};
+
+	const startEditSummary = () => {
+		if (!selected) return;
+		editedSummary = selected.summary;
+		editingSummary = true;
+	};
+
+	const saveSelectedSummary = async () => {
+		if (
+			selected?.kind !== 'checkpoint' ||
+			!selected.message_id ||
+			!selected.compaction?.id ||
+			!editedSummary.trim() ||
+			savingSummary
+		)
+			return;
+		savingSummary = true;
+		try {
+			await updateChatCompactionSummary(
+				localStorage.token,
+				chatId,
+				selected.message_id,
+				editedSummary.trim(),
+				selected.compaction.id
+			);
+			selected = {
+				...selected,
+				summary: editedSummary.trim(),
+				summary_chars: editedSummary.trim().length
+			};
+			editingSummary = false;
+			await refreshEvents();
+			toast.success($i18n.t('Compaction summary saved'));
+		} catch (error) {
+			toast.error(String(error));
+		} finally {
+			savingSummary = false;
+		}
+	};
+
+	const deleteSelectedSummary = async () => {
+		if (
+			selected?.kind !== 'checkpoint' ||
+			!selected.message_id ||
+			!selected.compaction?.id ||
+			savingSummary
+		)
+			return;
+		savingSummary = true;
+		try {
+			await deleteChatCompactionSummary(
+				localStorage.token,
+				chatId,
+				selected.message_id,
+				selected.compaction.id
+			);
+			showDeleteConfirm = false;
+			showDetails = false;
+			selected = null;
+			await refreshEvents();
+			toast.success($i18n.t('Compaction summary deleted'));
+		} catch (error) {
+			toast.error(String(error));
+		} finally {
+			savingSummary = false;
+		}
+	};
 </script>
 
 <section
@@ -138,6 +227,13 @@
 							? $i18n.t('During tool calls')
 							: $i18n.t('Message checkpoint')}
 						<span class="float-right text-base-500">{$i18n.t('View details')}</span>
+						{#if event.compacted_start_id || event.compacted_end_id}
+							<span class="block truncate text-[0.625rem] text-base-500">
+								{$i18n.t('Messages')}: {messagePreview(
+									event.compacted_start_id || event.compacted_end_id
+								)} → {messagePreview(event.compacted_end_id || event.compacted_start_id)}
+							</span>
+						{/if}
 						<span class="block text-[0.625rem] text-base-500"
 							>{timestamp(event.timestamp)} · {$i18n.t('{{count}} summary characters', {
 								count: event.summary_chars
@@ -193,6 +289,28 @@
 						>{$i18n.t('Local text fallback was used.')}</span
 					>{/if}
 			</div>
+			{#if selected.compacted_start_id || selected.compacted_end_id}
+				<div class="mb-4 rounded-lg bg-base-50 p-3 text-xs leading-5 dark:bg-base-950">
+					<div class="mb-1 font-medium text-base-700 dark:text-base-200">
+						{$i18n.t('Messages compacted')}
+					</div>
+					{#if selected.compacted_message_count}<div class="text-base-500">
+							{$i18n.t('{{count}} messages', { count: selected.compacted_message_count })}
+						</div>{/if}
+					{#if selected.compacted_start_id}<div>
+							<span class="text-base-500">{$i18n.t('From')}:</span>
+							{messagePreview(selected.compacted_start_id)}
+						</div>{/if}
+					{#if selected.compacted_end_id}<div>
+							<span class="text-base-500">{$i18n.t('To')}:</span>
+							{messagePreview(selected.compacted_end_id)}
+						</div>{/if}
+				</div>
+			{:else}
+				<p class="mb-4 rounded-lg bg-base-50 p-3 text-xs text-base-500 dark:bg-base-950">
+					{$i18n.t('The exact message range was not recorded for this older compaction.')}
+				</p>
+			{/if}
 			<div class="mb-4 flex gap-2">
 				<button
 					type="button"
@@ -211,8 +329,43 @@
 				>
 			</div>
 			{#if selectedTab === 'summary'}
-				<pre
-					class="max-h-[65vh] overflow-y-auto whitespace-pre-wrap break-words rounded-xl bg-base-50 p-4 font-sans text-sm leading-6 dark:bg-base-950">{selected.summary}</pre>
+				{#if editingSummary}
+					<textarea
+						bind:value={editedSummary}
+						class="min-h-48 w-full resize-y rounded-xl border border-base-200 bg-base-50 p-4 text-sm leading-6 dark:border-base-800 dark:bg-base-950"
+						aria-label={$i18n.t('Compaction summary')}
+					></textarea>
+					<div class="mt-3 flex justify-end gap-2">
+						<button
+							class="rounded-lg px-3 py-2 text-sm"
+							disabled={savingSummary}
+							on:click={() => (editingSummary = false)}>{$i18n.t('Cancel')}</button
+						>
+						<button
+							class="rounded-lg bg-black px-3 py-2 text-sm text-white disabled:opacity-50 dark:bg-white dark:text-black"
+							disabled={savingSummary || !editedSummary.trim()}
+							on:click={saveSelectedSummary}
+							>{savingSummary ? $i18n.t('Saving...') : $i18n.t('Save')}</button
+						>
+					</div>
+				{:else}
+					<pre
+						class="max-h-[65vh] overflow-y-auto whitespace-pre-wrap break-words rounded-xl bg-base-50 p-4 font-sans text-sm leading-6 dark:bg-base-950">{selected.summary}</pre>
+					{#if editable && selected.kind === 'checkpoint' && isSavedChatId(chatId) && selected.message_id && selected.compaction?.id}
+						<div class="mt-3 flex justify-end gap-2">
+							<button
+								class="rounded-lg px-3 py-2 text-sm text-base-500 hover:bg-base-100 dark:hover:bg-base-800"
+								on:click={() => {
+									startEditSummary();
+								}}>{$i18n.t('Edit')}</button
+							>
+							<button
+								class="rounded-lg px-3 py-2 text-sm text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30"
+								on:click={() => (showDeleteConfirm = true)}>{$i18n.t('Delete')}</button
+							>
+						</div>
+					{/if}
+				{/if}
 			{:else if selected.compaction?.prompt_template}
 				<p class="mb-3 text-xs text-base-500">
 					{$i18n.t(
@@ -239,3 +392,13 @@
 		{/if}
 	</div>
 </Modal>
+
+<ConfirmDialog
+	bind:show={showDeleteConfirm}
+	title={$i18n.t('Delete compaction summary?')}
+	message={$i18n.t(
+		'Deleting this summary restores the previous checkpoint, or sends the original history again if there is no earlier summary.'
+	)}
+	confirmLabel={$i18n.t('Delete')}
+	onConfirm={deleteSelectedSummary}
+/>
