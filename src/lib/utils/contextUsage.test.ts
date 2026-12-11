@@ -173,7 +173,11 @@ describe('compaction visibility and active context', () => {
 			prompt_source: 'chat',
 			model: 'summary-model',
 			started_at: 100,
-			completed_at: 101
+			completed_at: 101,
+			compacted_start_id: 'oldest-user',
+			compacted_end_id: 'latest-assistant',
+			compacted_message_count: 12,
+			checkpoint_message_id: 'u'
 		};
 		const records = getCompactionHistory([
 			{
@@ -196,6 +200,12 @@ describe('compaction visibility and active context', () => {
 			}
 		]);
 		expect(records).toHaveLength(2);
+		expect(records[1]).toMatchObject({
+			message_id: 'u',
+			compacted_start_id: 'oldest-user',
+			compacted_end_id: 'latest-assistant',
+			compacted_message_count: 12
+		});
 		expect(records[0].compaction).toBeUndefined();
 		expect(records[1].compaction?.prompt_template).toBe('saved prompt');
 		expect(records[1].timestamp).toBe(101);

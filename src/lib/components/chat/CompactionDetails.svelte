@@ -5,7 +5,6 @@
 	import { WEBUI_API_BASE_URL } from '$lib/constants';
 	import { isSavedChatId } from '$lib/utils/chatId';
 	import { toast } from 'svelte-sonner';
-	import ConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 	import { deleteChatCompactionSummary, updateChatCompactionSummary } from '$lib/apis/chats';
 	import {
 		getCompactionHistory,
@@ -249,7 +248,7 @@
 </section>
 
 <Modal bind:show={showDetails} size="xl" ariaLabel={$i18n.t('Compaction details')}>
-	<div class="p-3 sm:p-5">
+	<div class="max-h-[88dvh] overflow-y-auto overscroll-contain p-3 sm:p-5">
 		<div class="mb-4 flex items-center justify-between gap-3">
 			<h2 class="text-lg font-medium">
 				{showCurrentPrompt ? $i18n.t('Current compaction prompt') : $i18n.t('Compaction details')}
@@ -278,127 +277,146 @@
 				class="max-h-[65vh] overflow-y-auto whitespace-pre-wrap break-words rounded-xl bg-base-50 p-4 font-sans text-sm leading-6 dark:bg-base-950">{prompt?.template ||
 					$i18n.t('No chat-specific prompt is configured.')}</pre>
 		{:else if selected}
-			<div class="mb-4 flex flex-wrap gap-x-5 gap-y-1 text-xs text-base-500">
-				<span
-					>{selected.timestamp_is_boundary
-						? $i18n.t('Associated message time')
-						: $i18n.t('Compaction completed at')}: {timestamp(selected.timestamp)}</span
+			{#if showDeleteConfirm}
+				<div
+					class="mx-auto max-w-xl rounded-2xl border border-base-200 bg-base-50 p-5 dark:border-base-800 dark:bg-base-950"
 				>
-				<span>{$i18n.t('Model')}: {selected.compaction?.model || $i18n.t('Not recorded')}</span>
-				{#if selected.compaction?.method === 'text_fallback'}<span
-						>{$i18n.t('Local text fallback was used.')}</span
-					>{/if}
-			</div>
-			{#if selected.compacted_start_id || selected.compacted_end_id}
-				<div class="mb-4 rounded-lg bg-base-50 p-3 text-xs leading-5 dark:bg-base-950">
-					<div class="mb-1 font-medium text-base-700 dark:text-base-200">
-						{$i18n.t('Messages compacted')}
+					<h3 class="mb-2 text-base font-medium text-base-900 dark:text-base-100">
+						{$i18n.t('Delete compaction summary?')}
+					</h3>
+					<p class="text-sm leading-6 text-base-500">
+						{$i18n.t(
+							'Deleting this summary restores the previous checkpoint, or sends the original history again if there is no earlier summary.'
+						)}
+					</p>
+					<div class="mt-5 flex justify-end gap-2">
+						<button
+							type="button"
+							class="rounded-lg px-3 py-2 text-sm hover:bg-base-100 dark:hover:bg-base-800"
+							disabled={savingSummary}
+							on:click={() => (showDeleteConfirm = false)}>{$i18n.t('Cancel')}</button
+						>
+						<button
+							type="button"
+							class="rounded-lg bg-red-600 px-3 py-2 text-sm text-white hover:bg-red-700 disabled:opacity-50"
+							disabled={savingSummary}
+							on:click={deleteSelectedSummary}>{$i18n.t('Delete')}</button
+						>
 					</div>
-					{#if selected.compacted_message_count}<div class="text-base-500">
-							{$i18n.t('{{count}} messages', { count: selected.compacted_message_count })}
-						</div>{/if}
-					{#if selected.compacted_start_id}<div>
-							<span class="text-base-500">{$i18n.t('From')}:</span>
-							{messagePreview(selected.compacted_start_id)}
-						</div>{/if}
-					{#if selected.compacted_end_id}<div>
-							<span class="text-base-500">{$i18n.t('To')}:</span>
-							{messagePreview(selected.compacted_end_id)}
-						</div>{/if}
 				</div>
 			{:else}
-				<p class="mb-4 rounded-lg bg-base-50 p-3 text-xs text-base-500 dark:bg-base-950">
-					{$i18n.t('The exact message range was not recorded for this older compaction.')}
-				</p>
-			{/if}
-			<div class="mb-4 flex gap-2">
-				<button
-					type="button"
-					class="rounded-lg px-3 py-2 text-sm"
-					class:bg-base-100={selectedTab === 'summary'}
-					class:dark:bg-base-800={selectedTab === 'summary'}
-					on:click={() => (selectedTab = 'summary')}>{$i18n.t('Compaction summary')}</button
-				>
-				<button
-					type="button"
-					class="rounded-lg px-3 py-2 text-sm"
-					class:bg-base-100={selectedTab === 'prompt'}
-					class:dark:bg-base-800={selectedTab === 'prompt'}
-					on:click={() => (selectedTab = 'prompt')}
-					>{$i18n.t('Prompt used for this compaction')}</button
-				>
-			</div>
-			{#if selectedTab === 'summary'}
-				{#if editingSummary}
-					<textarea
-						bind:value={editedSummary}
-						class="min-h-48 w-full resize-y rounded-xl border border-base-200 bg-base-50 p-4 text-sm leading-6 dark:border-base-800 dark:bg-base-950"
-						aria-label={$i18n.t('Compaction summary')}
-					></textarea>
-					<div class="mt-3 flex justify-end gap-2">
-						<button
-							class="rounded-lg px-3 py-2 text-sm"
-							disabled={savingSummary}
-							on:click={() => (editingSummary = false)}>{$i18n.t('Cancel')}</button
-						>
-						<button
-							class="rounded-lg bg-black px-3 py-2 text-sm text-white disabled:opacity-50 dark:bg-white dark:text-black"
-							disabled={savingSummary || !editedSummary.trim()}
-							on:click={saveSelectedSummary}
-							>{savingSummary ? $i18n.t('Saving...') : $i18n.t('Save')}</button
-						>
+				<div class="mb-4 flex flex-wrap gap-x-5 gap-y-1 text-xs text-base-500">
+					<span
+						>{selected.timestamp_is_boundary
+							? $i18n.t('Associated message time')
+							: $i18n.t('Compaction completed at')}: {timestamp(selected.timestamp)}</span
+					>
+					<span>{$i18n.t('Model')}: {selected.compaction?.model || $i18n.t('Not recorded')}</span>
+					{#if selected.compaction?.method === 'text_fallback'}<span
+							>{$i18n.t('Local text fallback was used.')}</span
+						>{/if}
+				</div>
+				{#if selected.compacted_start_id || selected.compacted_end_id}
+					<div class="mb-4 rounded-lg bg-base-50 p-3 text-xs leading-5 dark:bg-base-950">
+						<div class="mb-1 font-medium text-base-700 dark:text-base-200">
+							{$i18n.t('Context compacted')}
+						</div>
+						{#if selected.compacted_message_count}<div class="text-base-500">
+								{$i18n.t('Messages')}: {selected.compacted_message_count}
+							</div>{/if}
+						{#if selected.compacted_start_id}<div>
+								<span class="text-base-500">{$i18n.t('From')}:</span>
+								{messagePreview(selected.compacted_start_id)}
+							</div>{/if}
+						{#if selected.compacted_end_id}<div>
+								<span class="text-base-500">{$i18n.t('To')}:</span>
+								{messagePreview(selected.compacted_end_id)}
+							</div>{/if}
 					</div>
 				{:else}
-					<pre
-						class="max-h-[65vh] overflow-y-auto whitespace-pre-wrap break-words rounded-xl bg-base-50 p-4 font-sans text-sm leading-6 dark:bg-base-950">{selected.summary}</pre>
-					{#if editable && selected.kind === 'checkpoint' && isSavedChatId(chatId) && selected.message_id && selected.compaction?.id}
+					<p class="mb-4 rounded-lg bg-base-50 p-3 text-xs text-base-500 dark:bg-base-950">
+						{$i18n.t('Not recorded')}
+					</p>
+				{/if}
+				<div class="mb-4 flex gap-2">
+					<button
+						type="button"
+						class="rounded-lg px-3 py-2 text-sm"
+						class:bg-base-100={selectedTab === 'summary'}
+						class:dark:bg-base-800={selectedTab === 'summary'}
+						on:click={() => (selectedTab = 'summary')}>{$i18n.t('Compaction summary')}</button
+					>
+					<button
+						type="button"
+						class="rounded-lg px-3 py-2 text-sm"
+						class:bg-base-100={selectedTab === 'prompt'}
+						class:dark:bg-base-800={selectedTab === 'prompt'}
+						on:click={() => (selectedTab = 'prompt')}
+						>{$i18n.t('Prompt used for this compaction')}</button
+					>
+				</div>
+				{#if selectedTab === 'summary'}
+					{#if editingSummary}
+						<textarea
+							bind:value={editedSummary}
+							class="min-h-48 w-full resize-y rounded-xl border border-base-200 bg-base-50 p-4 text-sm leading-6 dark:border-base-800 dark:bg-base-950"
+							aria-label={$i18n.t('Compaction summary')}
+						></textarea>
 						<div class="mt-3 flex justify-end gap-2">
 							<button
-								class="rounded-lg px-3 py-2 text-sm text-base-500 hover:bg-base-100 dark:hover:bg-base-800"
-								on:click={() => {
-									startEditSummary();
-								}}>{$i18n.t('Edit')}</button
+								class="rounded-lg px-3 py-2 text-sm"
+								disabled={savingSummary}
+								on:click={() => (editingSummary = false)}>{$i18n.t('Cancel')}</button
 							>
 							<button
-								class="rounded-lg px-3 py-2 text-sm text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30"
-								on:click={() => (showDeleteConfirm = true)}>{$i18n.t('Delete')}</button
+								class="rounded-lg bg-black px-3 py-2 text-sm text-white disabled:opacity-50 dark:bg-white dark:text-black"
+								disabled={savingSummary || !editedSummary.trim()}
+								on:click={saveSelectedSummary}
+								>{savingSummary ? $i18n.t('Saving...') : $i18n.t('Save')}</button
 							>
 						</div>
+					{:else}
+						<pre
+							class="max-h-[65vh] overflow-y-auto whitespace-pre-wrap break-words rounded-xl bg-base-50 p-4 font-sans text-sm leading-6 dark:bg-base-950">{selected.summary}</pre>
+						{#if editable && selected.kind === 'checkpoint' && isSavedChatId(chatId) && selected.message_id && selected.compaction?.id}
+							<div class="mt-3 flex justify-end gap-2">
+								<button
+									class="rounded-lg px-3 py-2 text-sm text-base-500 hover:bg-base-100 dark:hover:bg-base-800"
+									on:click={() => {
+										startEditSummary();
+									}}>{$i18n.t('Edit')}</button
+								>
+								<button
+									class="rounded-lg px-3 py-2 text-sm text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30"
+									on:click={() => (showDeleteConfirm = true)}>{$i18n.t('Delete')}</button
+								>
+							</div>
+						{/if}
 					{/if}
+				{:else if selected.compaction?.prompt_template}
+					<p class="mb-3 text-xs text-base-500">
+						{$i18n.t(
+							'Saved prompt template from this run. Conversation variables are not expanded here.'
+						)}
+					</p>
+					<p class="mb-3 text-xs text-base-500">
+						{$i18n.t('Prompt source')}: {selected.compaction.prompt_source === 'chat'
+							? $i18n.t('Chat Compaction Prompt')
+							: selected.compaction.prompt_source === 'global'
+								? $i18n.t('Global compaction prompt')
+								: $i18n.t('Built-in compaction prompt')}
+					</p>
+					<pre
+						class="max-h-[60vh] overflow-y-auto whitespace-pre-wrap break-words rounded-xl bg-base-50 p-4 font-sans text-sm leading-6 dark:bg-base-950">{selected
+							.compaction.prompt_template}</pre>
+				{:else}
+					<p class="rounded-xl bg-base-50 p-4 text-sm dark:bg-base-950">
+						{$i18n.t(
+							'This older compaction did not record its prompt. The current prompt cannot reconstruct it.'
+						)}
+					</p>
 				{/if}
-			{:else if selected.compaction?.prompt_template}
-				<p class="mb-3 text-xs text-base-500">
-					{$i18n.t(
-						'Saved prompt template from this run. Conversation variables are not expanded here.'
-					)}
-				</p>
-				<p class="mb-3 text-xs text-base-500">
-					{$i18n.t('Prompt source')}: {selected.compaction.prompt_source === 'chat'
-						? $i18n.t('Chat Compaction Prompt')
-						: selected.compaction.prompt_source === 'global'
-							? $i18n.t('Global compaction prompt')
-							: $i18n.t('Built-in compaction prompt')}
-				</p>
-				<pre
-					class="max-h-[60vh] overflow-y-auto whitespace-pre-wrap break-words rounded-xl bg-base-50 p-4 font-sans text-sm leading-6 dark:bg-base-950">{selected
-						.compaction.prompt_template}</pre>
-			{:else}
-				<p class="rounded-xl bg-base-50 p-4 text-sm dark:bg-base-950">
-					{$i18n.t(
-						'This older compaction did not record its prompt. The current prompt cannot reconstruct it.'
-					)}
-				</p>
 			{/if}
 		{/if}
 	</div>
 </Modal>
-
-<ConfirmDialog
-	bind:show={showDeleteConfirm}
-	title={$i18n.t('Delete compaction summary?')}
-	message={$i18n.t(
-		'Deleting this summary restores the previous checkpoint, or sends the original history again if there is no earlier summary.'
-	)}
-	confirmLabel={$i18n.t('Delete')}
-	onConfirm={deleteSelectedSummary}
-/>
