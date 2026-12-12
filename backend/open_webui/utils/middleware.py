@@ -6672,7 +6672,7 @@ async def streaming_chat_response_handler(response, ctx):
                             new_form_data = final_answer_payload(new_form_data)
                         new_form_data = normalize_messages_for_model(new_form_data)
 
-                        metadata['context_summary'] = context_summary
+                        metadata['context_summary'] = metadata.get('context_summary')
                         res = await generate_chat_completion(
                             request,
                             new_form_data,
