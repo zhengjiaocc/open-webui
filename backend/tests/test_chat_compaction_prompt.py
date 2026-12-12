@@ -45,7 +45,9 @@ class ChatCompactionPromptTests(unittest.IsolatedAsyncioTestCase):
         self.ns = {
             'HTTPException': HTTPError,
             '_generate_summary': self.summary,
-            '_load_config': AsyncMock(return_value={'enable': True, 'prompt_template': 'GLOBAL'}),
+            '_load_config': AsyncMock(
+                return_value={'enable': True, 'prompt_template': 'GLOBAL', 'retention_percentage': 40}
+            ),
             'Chats': self.chats,
             'is_saved_chat_id': lambda value: bool(value),
             'is_empty_reply': lambda message: False,
@@ -66,6 +68,8 @@ class ChatCompactionPromptTests(unittest.IsolatedAsyncioTestCase):
                 'compact_chat_branch',
                 '_apply_latest_summary_checkpoint',
                 '_get_context_summary_from_message',
+                '_find_compaction_boundary',
+                '_clamp_retention_percentage',
             ],
             self.ns,
         )
@@ -218,12 +222,14 @@ class ChatCompactionPromptTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_manual_compaction_reads_saved_chat_override(self):
         messages = {
-            'u': {'id': 'u', 'role': 'user', 'content': 'old'},
-            'a': {'id': 'a', 'role': 'assistant', 'content': 'recent'},
+            'u1': {'id': 'u1', 'role': 'user', 'content': 'old user'},
+            'a1': {'id': 'a1', 'role': 'assistant', 'content': 'old reply'},
+            'u2': {'id': 'u2', 'role': 'user', 'content': 'recent user'},
+            'a2': {'id': 'a2', 'role': 'assistant', 'content': 'recent reply'},
         }
         chat = SimpleNamespace(
             id='chat-1',
-            current_message_id='a',
+            current_message_id='a2',
             chat={
                 'params': {
                     'compact_prompt_template': 'keep timeline',
@@ -236,18 +242,32 @@ class ChatCompactionPromptTests(unittest.IsolatedAsyncioTestCase):
         )
         result = await self.ns['compact_chat_branch'](None, None, chat, 'model', {})
         self.assertTrue(result['compacted'])
+        self.assertEqual(result['dropped_messages'], 2)
+        self.assertEqual(result['kept_messages'], 2)
         self.assertTrue(self.summary.await_args.args[8].startswith('keep timeline'))
         self.assertEqual(self.summary.await_args.kwargs['compaction_params'], chat.chat['params'])
         saved = self.chats.upsert_message_to_chat_by_id_and_message_id.await_args
-        self.assertEqual(saved.args[:2], ('chat-1', 'a'))
+        self.assertEqual(saved.args[:2], ('chat-1', 'u2'))
         self.assertEqual(saved.args[2]['contextSummary'], 'new summary')
         record = saved.args[2]['meta']['contextCompactions'][0]
         self.assertTrue(record['compaction']['prompt_template'].startswith('keep timeline'))
         self.assertEqual(record['compaction']['prompt_source'], 'chat')
         self.assertEqual(record['compaction']['model'], 'model')
         self.assertIn('completed_at', record['compaction'])
+        messages['u2'].update(saved.args[2])
+
+        messages.update(
+            {
+                'u3': {'id': 'u3', 'role': 'user', 'content': 'next user'},
+                'a3': {'id': 'a3', 'role': 'assistant', 'content': 'next reply'},
+            }
+        )
+        chat.current_message_id = 'a3'
         chat.chat['params']['compact_prompt_template'] = ''
-        await self.ns['compact_chat_branch'](None, None, chat, 'model', {})
+        second_result = await self.ns['compact_chat_branch'](None, None, chat, 'model', {})
+        self.assertTrue(second_result['compacted'])
+        self.assertEqual(second_result['dropped_messages'], 2)
+        self.assertEqual(second_result['kept_messages'], 2)
         self.assertEqual(self.summary.await_args.args[8], 'GLOBAL')
 
     async def test_repeated_checkpoint_preserves_old_summary_and_prompt_snapshots(self):
@@ -567,10 +587,12 @@ class ChatCompactionPromptTests(unittest.IsolatedAsyncioTestCase):
     async def test_manual_failure_keeps_existing_checkpoints(self):
         self.summary.side_effect = HTTPError(402, 'Insufficient Balance')
         self.chats.get_messages_map_by_chat_id.return_value = {
-            'u': {'id': 'u', 'role': 'user', 'content': 'old'},
-            'a': {'id': 'a', 'role': 'assistant', 'content': 'recent'},
+            'u1': {'id': 'u1', 'role': 'user', 'content': 'old user'},
+            'a1': {'id': 'a1', 'role': 'assistant', 'content': 'old reply'},
+            'u2': {'id': 'u2', 'role': 'user', 'content': 'recent user'},
+            'a2': {'id': 'a2', 'role': 'assistant', 'content': 'recent reply'},
         }
-        chat = SimpleNamespace(id='chat', current_message_id='a', chat={})
+        chat = SimpleNamespace(id='chat', current_message_id='a2', chat={})
         with self.assertRaises(HTTPError) as failure:
             await self.ns['compact_chat_branch'](None, None, chat, 'summary-model', {})
         self.assertEqual(failure.exception.detail['reason'], 'insufficient_balance')

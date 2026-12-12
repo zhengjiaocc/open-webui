@@ -13,8 +13,8 @@
 	} from '$lib/utils/contextUsage';
 	import Spinner from '$lib/components/common/Spinner.svelte';
 	import Modal from '$lib/components/common/Modal.svelte';
+	import ConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 	import XMark from '$lib/components/icons/XMark.svelte';
-	import EditPencil from '$lib/components/layout/Sidebar/icons/EditPencil.svelte';
 	import Trash from '$lib/components/layout/Sidebar/icons/Trash.svelte';
 
 	const i18n = getContext<Writable<I18n>>('i18n');
@@ -30,6 +30,7 @@
 	let failed = false;
 	let requestKey = '';
 	let generation = 0;
+	let showHistory = false;
 	let showDetails = false;
 	let selected: CompactionRecord | null = null;
 	let selectedTab: 'summary' | 'prompt' = 'summary';
@@ -37,17 +38,27 @@
 	let editingSummary = false;
 	let editedSummary = '';
 	let savingSummary = false;
-	let showDeleteConfirm = false;
+	let showDeleteConfirmDialog = false;
 	let serverEditable: boolean | null = null;
 	$: canManageSelected =
 		(serverEditable ?? editable) &&
 		isSavedChatId(chatId) &&
-		selected?.kind === 'checkpoint' &&
+		(selected?.kind === 'checkpoint' || selected?.kind === 'tool_loop') &&
 		!!selected.message_id &&
 		!!selected.compaction?.id;
+	$: deleteConfirmationMessage =
+		selected?.kind === 'tool_loop'
+			? $i18n.t(
+					'This summary was saved during a tool-call response. Deleting it makes the next request use the previous summary checkpoint; if there is none, it will include the original conversation history.'
+				)
+			: $i18n.t(
+					'Deleting this checkpoint makes the next request use the previous summary. If there is no previous summary, it will include the original conversation history.'
+				);
+	$: latestEvent = events.length ? events[events.length - 1] : null;
+	$: selectedNumber = selected ? events.findIndex((event) => event.id === selected?.id) + 1 : null;
 	$: if (!showDetails) {
 		editingSummary = false;
-		showDeleteConfirm = false;
+		showDeleteConfirmDialog = false;
 	}
 	$: key = show
 		? `${chatId}:${currentId}:${getCompactionHistory(messages)
@@ -89,7 +100,15 @@
 			if (!response.ok) throw new Error('Compaction details unavailable');
 			const details = await response.json();
 			if (run !== generation) return;
-			events = details.events;
+			events = details.events.map((event: CompactionRecord) => ({
+				...event,
+				compacted_start_id: event.compacted_start_id ?? event.compaction?.compacted_start_id,
+				compacted_end_id: event.compacted_end_id ?? event.compaction?.compacted_end_id,
+				compacted_message_count:
+					event.compacted_message_count ?? event.compaction?.compacted_message_count,
+				checkpoint_message_id:
+					event.checkpoint_message_id ?? event.compaction?.checkpoint_message_id
+			}));
 			prompt = details.prompt;
 			serverEditable = typeof details.can_edit === 'boolean' ? details.can_edit : null;
 		} catch {
@@ -124,31 +143,27 @@
 		await load(generation);
 	};
 
-	const startEditSummary = () => {
-		if (!selected) return;
-		editedSummary = selected.summary;
-		editingSummary = true;
-	};
-
-	const canManageRecord = (event: CompactionRecord) =>
-		(serverEditable ?? editable) &&
-		isSavedChatId(chatId) &&
-		event.kind === 'checkpoint' &&
-		!!event.message_id &&
-		!!event.compaction?.id;
-
-	const openRecordAction = (event: CompactionRecord, action: 'edit' | 'delete') => {
+	const openRecord = (event: CompactionRecord) => {
+		showHistory = false;
 		selected = event;
 		selectedTab = 'summary';
 		showCurrentPrompt = false;
 		showDetails = true;
-		if (action === 'edit') startEditSummary();
-		else showDeleteConfirm = true;
+		if (
+			(serverEditable ?? editable) &&
+			isSavedChatId(chatId) &&
+			(event.kind === 'checkpoint' || event.kind === 'tool_loop') &&
+			event.message_id &&
+			event.compaction?.id
+		) {
+			editedSummary = event.summary;
+			editingSummary = true;
+		}
 	};
 
 	const saveSelectedSummary = async () => {
 		if (
-			selected?.kind !== 'checkpoint' ||
+			(selected?.kind !== 'checkpoint' && selected?.kind !== 'tool_loop') ||
 			!selected.message_id ||
 			!selected.compaction?.id ||
 			!editedSummary.trim() ||
@@ -181,7 +196,7 @@
 
 	const deleteSelectedSummary = async () => {
 		if (
-			selected?.kind !== 'checkpoint' ||
+			(selected?.kind !== 'checkpoint' && selected?.kind !== 'tool_loop') ||
 			!selected.message_id ||
 			!selected.compaction?.id ||
 			savingSummary
@@ -195,7 +210,7 @@
 				selected.message_id,
 				selected.compaction.id
 			);
-			showDeleteConfirm = false;
+			showDeleteConfirmDialog = false;
 			showDetails = false;
 			selected = null;
 			await refreshEvents();
@@ -205,6 +220,11 @@
 		} finally {
 			savingSummary = false;
 		}
+	};
+
+	const confirmDeleteSelectedSummary = async () => {
+		await deleteSelectedSummary();
+		if (!savingSummary && selected) showDeleteConfirmDialog = false;
 	};
 </script>
 
@@ -235,16 +255,47 @@
 		>
 			{$i18n.t('Current compaction prompt')} · {$i18n.t('View details')}
 		</button>
-		<div class="mb-1 flex items-center justify-between gap-2 font-medium">
-			<span>{$i18n.t('Compaction history')}</span><span>{events.length}</span>
+		{#if latestEvent}
+			<button
+				type="button"
+				class="w-full rounded-lg border border-base-100 px-2 py-2 text-left text-xs font-medium text-base-600 hover:bg-base-50 dark:border-base-800 dark:text-base-400 dark:hover:bg-base-900"
+				on:click={() => (showHistory = true)}>{$i18n.t('All summaries')} ({events.length})</button
+			>
+		{:else}
+			<div class="flex items-center justify-between gap-2 text-xs text-base-500">
+				<span>{$i18n.t('No saved compaction records on this branch.')}</span>
+				<button
+					type="button"
+					class="rounded-md px-2 py-1 font-medium text-base-700 hover:bg-base-100 dark:text-base-200 dark:hover:bg-base-800"
+					on:click={() => (showHistory = true)}>{$i18n.t('All summaries')} (0)</button
+				>
+			</div>
+		{/if}
+	{/if}
+</section>
+
+<Modal bind:show={showHistory} size="lg" ariaLabel={$i18n.t('Compaction history')}>
+	<div class="flex max-h-[85dvh] min-h-0 flex-col overflow-hidden">
+		<div
+			class="flex shrink-0 items-center justify-between gap-3 border-b border-base-100 p-4 dark:border-base-800"
+		>
+			<div>
+				<h2 class="text-lg font-medium">{$i18n.t('All summaries')} ({events.length})</h2>
+				<p class="mt-1 text-xs text-base-500">
+					{$i18n.t(
+						'Saved records on this branch. Older records can be incomplete; message times are not exact compaction times.'
+					)}
+				</p>
+			</div>
+			<button
+				type="button"
+				class="rounded-full p-1 hover:bg-base-100 dark:hover:bg-base-800"
+				aria-label={$i18n.t('Close')}
+				on:click={() => (showHistory = false)}><XMark className="size-5" /></button
+			>
 		</div>
-		<p class="mb-2 text-[0.625rem] leading-4 text-base-500">
-			{$i18n.t(
-				'Saved records on this branch. Older records can be incomplete; message times are not exact compaction times.'
-			)}
-		</p>
 		<ol
-			class="max-h-72 space-y-1 overflow-y-auto overscroll-contain"
+			class="min-h-0 space-y-1 overflow-y-auto overscroll-contain p-3"
 			aria-label={$i18n.t('Compaction history')}
 		>
 			{#each [...events].reverse() as event, index (event.id)}
@@ -253,75 +304,79 @@
 						<button
 							type="button"
 							class="min-w-0 flex-1 text-left leading-5 hover:text-base-900 dark:hover:text-base-100"
-							on:click={() => {
-								selected = event;
-								selectedTab = 'summary';
-								showCurrentPrompt = false;
-								showDetails = true;
-							}}
+							on:click={() => openRecord(event)}
 						>
 							<span class="font-medium">#{events.length - index}</span> · {event.kind ===
 							'tool_loop'
 								? $i18n.t('During tool calls')
 								: $i18n.t('Message checkpoint')}
-							<span class="float-right text-base-500">{$i18n.t('View details')}</span>
-							{#if event.compacted_start_id || event.compacted_end_id}
-								<span class="block truncate text-[0.625rem] text-base-500">
-									{$i18n.t('Messages')}: {messagePreview(
+							<span class="mt-1 block truncate text-[0.625rem] text-base-500">
+								{$i18n.t('Compacted range')}: {#if event.compacted_start_id || event.compacted_end_id}{messagePreview(
 										event.compacted_start_id || event.compacted_end_id
-									)} → {messagePreview(event.compacted_end_id || event.compacted_start_id)}
-								</span>
-							{/if}
-							<span class="block text-[0.625rem] text-base-500"
-								>{timestamp(event.timestamp)} · {$i18n.t('{{count}} summary characters', {
-									count: event.summary_chars
-								})}</span
-							>
+									)} → {messagePreview(
+										event.compacted_end_id || event.compacted_start_id
+									)}{:else}{$i18n.t('Not recorded')}{/if}
+							</span>
+							<span class="mt-1 flex flex-wrap gap-x-3 text-[0.625rem] text-base-500">
+								<span>{timestamp(event.timestamp)}</span>
+								<span
+									>{$i18n.t('Messages')}: {event.compacted_message_count ||
+										$i18n.t('Not recorded')}</span
+								>
+								<span
+									>{$i18n.t('{{count}} summary characters', { count: event.summary_chars })}</span
+								>
+							</span>
 						</button>
-						{#if canManageRecord(event)}
-							<div class="flex shrink-0 gap-1">
-								<button
-									type="button"
-									class="flex size-9 items-center justify-center rounded-lg border border-base-200 text-base-600 hover:bg-base-100 dark:border-base-700 dark:text-base-300 dark:hover:bg-base-800"
-									aria-label={$i18n.t('Edit')}
-									title={$i18n.t('Edit')}
-									on:click={() => openRecordAction(event, 'edit')}><EditPencil /></button
-								>
-								<button
-									type="button"
-									class="flex size-9 items-center justify-center rounded-lg border border-red-200 text-red-600 hover:bg-red-50 dark:border-red-900 dark:text-red-400 dark:hover:bg-red-950/30"
-									aria-label={$i18n.t('Delete')}
-									title={$i18n.t('Delete')}
-									on:click={() => openRecordAction(event, 'delete')}><Trash /></button
-								>
-							</div>
-						{/if}
 					</div>
 				</li>
 			{:else}
 				<li class="py-2 text-base-500">{$i18n.t('No saved compaction records on this branch.')}</li>
 			{/each}
 		</ol>
-	{/if}
-</section>
+	</div>
+</Modal>
 
-<Modal bind:show={showDetails} size="xl" ariaLabel={$i18n.t('Compaction details')}>
-	<div class="flex max-h-[88dvh] min-h-0 flex-col overflow-hidden">
+<Modal
+	bind:show={showDetails}
+	size="2xl"
+	containerClassName="overflow-hidden p-0"
+	ariaLabel={$i18n.t('Compaction details')}
+>
+	<div class="flex h-[min(82dvh,56rem)] min-h-0 flex-col overflow-hidden">
 		<div
 			class="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-base-100 p-3 dark:border-base-800 sm:p-5"
 		>
-			<h2 class="min-w-0 text-lg font-medium">
-				{showCurrentPrompt ? $i18n.t('Current compaction prompt') : $i18n.t('Compaction details')}
-			</h2>
-			<div class="flex shrink-0 items-center gap-2">
-				{#if !showCurrentPrompt && canManageSelected && !showDeleteConfirm}
-					{#if editingSummary}
-						<button
-							type="button"
-							class="rounded-lg px-3 py-2 text-sm hover:bg-base-100 dark:hover:bg-base-800"
-							disabled={savingSummary}
-							on:click={() => (editingSummary = false)}>{$i18n.t('Cancel')}</button
+			<div class="min-w-0 flex-1">
+				<h2 class="text-lg font-medium">
+					{#if showCurrentPrompt}
+						{$i18n.t('Current compaction prompt')}
+					{:else if selected}
+						#{selectedNumber} · {selected.kind === 'tool_loop'
+							? $i18n.t('During tool calls')
+							: $i18n.t('Message checkpoint')}
+					{:else}
+						{$i18n.t('Compaction details')}
+					{/if}
+				</h2>
+				{#if selected}
+					<div
+						class="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[0.625rem] leading-4 text-base-500"
+					>
+						<span>{timestamp(selected.timestamp)}</span>
+						<span
+							>{$i18n.t('Messages')}: {selected.compacted_message_count ||
+								$i18n.t('Not recorded')}</span
 						>
+						<span>{$i18n.t('{{count}} summary characters', { count: selected.summary_chars })}</span
+						>
+						<span>{$i18n.t('Model')}: {selected.compaction?.model || $i18n.t('Not recorded')}</span>
+					</div>
+				{/if}
+			</div>
+			<div class="flex shrink-0 items-center gap-2">
+				{#if !showCurrentPrompt && canManageSelected}
+					{#if editingSummary && selectedTab === 'summary'}
 						<button
 							type="button"
 							class="rounded-lg bg-black px-3 py-2 text-sm text-white disabled:opacity-50 dark:bg-white dark:text-black"
@@ -329,18 +384,13 @@
 							on:click={saveSelectedSummary}
 							>{savingSummary ? $i18n.t('Saving...') : $i18n.t('Save')}</button
 						>
-					{:else}
-						<button
-							type="button"
-							class="flex items-center gap-1.5 rounded-lg border border-base-200 px-3 py-2 text-sm text-base-700 hover:bg-base-100 dark:border-base-700 dark:text-base-200 dark:hover:bg-base-800"
-							on:click={startEditSummary}><EditPencil />{$i18n.t('Edit')}</button
-						>
-						<button
-							type="button"
-							class="flex items-center gap-1.5 rounded-lg border border-red-200 px-3 py-2 text-sm text-red-600 hover:bg-red-50 dark:border-red-900 dark:text-red-400 dark:hover:bg-red-950/30"
-							on:click={() => (showDeleteConfirm = true)}><Trash />{$i18n.t('Delete')}</button
-						>
 					{/if}
+					<button
+						type="button"
+						class="flex items-center gap-1.5 rounded-lg border border-red-200 px-3 py-2 text-sm text-red-600 hover:bg-red-50 dark:border-red-900 dark:text-red-400 dark:hover:bg-red-950/30"
+						aria-label={$i18n.t('Delete')}
+						on:click={() => (showDeleteConfirmDialog = true)}><Trash />{$i18n.t('Delete')}</button
+					>
 				{/if}
 				<button
 					type="button"
@@ -352,88 +402,30 @@
 			</div>
 		</div>
 		<div
-			class="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3 sm:p-5"
+			class="flex min-h-0 flex-1 flex-col overflow-hidden p-3 sm:p-5"
 			data-testid="compaction-detail-body"
 		>
 			{#if showCurrentPrompt}
-				<p class="mb-3 text-sm">
-					{$i18n.t('Prompt source')}: {prompt?.source === 'chat'
-						? $i18n.t('Chat Compaction Prompt')
-						: prompt?.source === 'global'
-							? $i18n.t('Global compaction prompt')
-							: $i18n.t('Built-in compaction prompt')}
-				</p>
-				<p class="mb-3 text-xs text-base-500">
-					{$i18n.t(
-						'This is the current saved prompt for the next compaction. It does not replace historical prompt snapshots.'
-					)}
-				</p>
-				<pre
-					class="whitespace-pre-wrap break-words rounded-xl bg-base-50 p-4 font-sans text-sm leading-6 dark:bg-base-950">{prompt?.template ||
-						$i18n.t('No chat-specific prompt is configured.')}</pre>
+				<div class="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+					<p class="mb-3 text-sm">
+						{$i18n.t('Prompt source')}: {prompt?.source === 'chat'
+							? $i18n.t('Chat Compaction Prompt')
+							: prompt?.source === 'global'
+								? $i18n.t('Global compaction prompt')
+								: $i18n.t('Built-in compaction prompt')}
+					</p>
+					<p class="mb-3 text-xs text-base-500">
+						{$i18n.t(
+							'This is the current saved prompt for the next compaction. It does not replace historical prompt snapshots.'
+						)}
+					</p>
+					<pre
+						class="whitespace-pre-wrap break-words rounded-xl bg-base-50 p-4 font-sans text-sm leading-6 dark:bg-base-950">{prompt?.template ||
+							$i18n.t('No chat-specific prompt is configured.')}</pre>
+				</div>
 			{:else if selected}
-				{#if showDeleteConfirm}
-					<div
-						class="mx-auto max-w-xl rounded-2xl border border-base-200 bg-base-50 p-5 dark:border-base-800 dark:bg-base-950"
-					>
-						<h3 class="mb-2 text-base font-medium text-base-900 dark:text-base-100">
-							{$i18n.t('Delete compaction summary?')}
-						</h3>
-						<p class="text-sm leading-6 text-base-500">
-							{$i18n.t(
-								'Deleting this summary restores the previous checkpoint, or sends the original history again if there is no earlier summary.'
-							)}
-						</p>
-						<div class="mt-5 flex justify-end gap-2">
-							<button
-								type="button"
-								class="rounded-lg px-3 py-2 text-sm hover:bg-base-100 dark:hover:bg-base-800"
-								disabled={savingSummary}
-								on:click={() => (showDeleteConfirm = false)}>{$i18n.t('Cancel')}</button
-							>
-							<button
-								type="button"
-								class="rounded-lg bg-red-600 px-3 py-2 text-sm text-white hover:bg-red-700 disabled:opacity-50"
-								disabled={savingSummary}
-								on:click={deleteSelectedSummary}>{$i18n.t('Delete')}</button
-							>
-						</div>
-					</div>
-				{:else}
-					<div class="mb-4 flex flex-wrap gap-x-5 gap-y-1 text-xs text-base-500">
-						<span
-							>{selected.timestamp_is_boundary
-								? $i18n.t('Associated message time')
-								: $i18n.t('Compaction completed at')}: {timestamp(selected.timestamp)}</span
-						>
-						<span>{$i18n.t('Model')}: {selected.compaction?.model || $i18n.t('Not recorded')}</span>
-						{#if selected.compaction?.method === 'text_fallback'}<span
-								>{$i18n.t('Local text fallback was used.')}</span
-							>{/if}
-					</div>
-					{#if selected.compacted_start_id || selected.compacted_end_id}
-						<div class="mb-4 rounded-lg bg-base-50 p-3 text-xs leading-5 dark:bg-base-950">
-							<div class="mb-1 font-medium text-base-700 dark:text-base-200">
-								{$i18n.t('Context compacted')}
-							</div>
-							{#if selected.compacted_message_count}<div class="text-base-500">
-									{$i18n.t('Messages')}: {selected.compacted_message_count}
-								</div>{/if}
-							{#if selected.compacted_start_id}<div>
-									<span class="text-base-500">{$i18n.t('From')}:</span>
-									{messagePreview(selected.compacted_start_id)}
-								</div>{/if}
-							{#if selected.compacted_end_id}<div>
-									<span class="text-base-500">{$i18n.t('To')}:</span>
-									{messagePreview(selected.compacted_end_id)}
-								</div>{/if}
-						</div>
-					{:else}
-						<p class="mb-4 rounded-lg bg-base-50 p-3 text-xs text-base-500 dark:bg-base-950">
-							{$i18n.t('Not recorded')}
-						</p>
-					{/if}
-					<div class="mb-4 flex gap-2">
+				<div class="flex min-h-0 flex-1 flex-col">
+					<div class="mb-4 flex shrink-0 gap-2">
 						<button
 							type="button"
 							class="rounded-lg px-3 py-2 text-sm"
@@ -450,42 +442,40 @@
 							>{$i18n.t('Prompt used for this compaction')}</button
 						>
 					</div>
-					{#if selectedTab === 'summary'}
-						{#if editingSummary}
-							<textarea
-								bind:value={editedSummary}
-								class="min-h-48 w-full resize-y rounded-xl border border-base-200 bg-base-50 p-4 text-sm leading-6 dark:border-base-800 dark:bg-base-950"
-								aria-label={$i18n.t('Compaction summary')}
-							></textarea>
-						{:else}
+					<div class="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+						{#if selectedTab === 'summary'}
+							{#if editingSummary}
+								<textarea
+									bind:value={editedSummary}
+									class="h-full min-h-[24rem] w-full resize-none rounded-xl border border-base-200 bg-base-50 p-4 text-sm leading-6 dark:border-base-800 dark:bg-base-950"
+									aria-label={$i18n.t('Compaction summary')}
+								></textarea>
+							{:else}
+								<pre
+									class="min-h-full whitespace-pre-wrap break-words rounded-xl bg-base-50 p-4 font-sans text-sm leading-6 dark:bg-base-950">{selected.summary}</pre>
+							{/if}
+						{:else if selected.compaction?.prompt_template}
 							<pre
-								class="whitespace-pre-wrap break-words rounded-xl bg-base-50 p-4 font-sans text-sm leading-6 dark:bg-base-950">{selected.summary}</pre>
+								class="whitespace-pre-wrap break-words rounded-xl bg-base-50 p-4 font-sans text-sm leading-6 dark:bg-base-950">{selected
+									.compaction.prompt_template}</pre>
+						{:else}
+							<p class="rounded-xl bg-base-50 p-4 text-sm dark:bg-base-950">
+								{$i18n.t(
+									'This older compaction did not record its prompt. The current prompt cannot reconstruct it.'
+								)}
+							</p>
 						{/if}
-					{:else if selected.compaction?.prompt_template}
-						<p class="mb-3 text-xs text-base-500">
-							{$i18n.t(
-								'Saved prompt template from this run. Conversation variables are not expanded here.'
-							)}
-						</p>
-						<p class="mb-3 text-xs text-base-500">
-							{$i18n.t('Prompt source')}: {selected.compaction.prompt_source === 'chat'
-								? $i18n.t('Chat Compaction Prompt')
-								: selected.compaction.prompt_source === 'global'
-									? $i18n.t('Global compaction prompt')
-									: $i18n.t('Built-in compaction prompt')}
-						</p>
-						<pre
-							class="whitespace-pre-wrap break-words rounded-xl bg-base-50 p-4 font-sans text-sm leading-6 dark:bg-base-950">{selected
-								.compaction.prompt_template}</pre>
-					{:else}
-						<p class="rounded-xl bg-base-50 p-4 text-sm dark:bg-base-950">
-							{$i18n.t(
-								'This older compaction did not record its prompt. The current prompt cannot reconstruct it.'
-							)}
-						</p>
-					{/if}
-				{/if}
+					</div>
+				</div>
 			{/if}
 		</div>
 	</div>
 </Modal>
+
+<ConfirmDialog
+	bind:show={showDeleteConfirmDialog}
+	title={$i18n.t('Delete compaction summary?')}
+	message={deleteConfirmationMessage}
+	confirmLabel={$i18n.t('Delete')}
+	on:confirm={confirmDeleteSelectedSummary}
+/>

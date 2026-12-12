@@ -3,6 +3,7 @@
 	import { copyToClipboard, createMessagesList } from '$lib/utils';
 	import {
 		estimateCompactionTurns,
+		getCompactionHistory,
 		getCompactionState,
 		type ContextHistory
 	} from '$lib/utils/contextUsage';
@@ -25,6 +26,7 @@
 	export let manualCompacting = false;
 	export let manualCompactionFailed = false;
 	$: messages = createMessagesList(history, history.currentId);
+	$: compactionHistory = getCompactionHistory(messages);
 	$: compaction = getCompactionState(messages);
 	$: compacting = manualCompacting || compaction.status === 'in_progress';
 	$: compactionFailed = manualCompactionFailed || compaction.status === 'failed';
@@ -233,7 +235,7 @@
 			</span>
 		</div>
 	{/if}
-	{#if contextCompactionEnabled && history.currentId}
+	{#if history.currentId && (contextCompactionEnabled || hasSummary || compactionHistory.length > 0)}
 		<div role="status" class="flex items-center gap-1.5 pt-1 text-base-500">
 			{#if compacting}<Spinner className="size-3" />{/if}
 			{compacting

@@ -372,8 +372,14 @@ async def compact_chat_branch(request, user, chat: Any, model_id: str, models: d
         return {'ok': True, 'compacted': False, 'reason': 'empty'}
 
     history, summary = _apply_latest_summary_checkpoint(get_message_list(messages_map, current_id))
-    compacted, messages = history[:-1], history[-1:]
-    if not compacted:
+    boundary = _find_compaction_boundary(history, config['retention_percentage'])
+    if boundary <= 0 or boundary >= len(history):
+        return {'ok': True, 'compacted': False, 'reason': 'too_short'}
+
+    compacted, messages = history[:boundary], history[boundary:]
+    checkpoint = messages[0]
+    checkpoint_id = checkpoint.get('id')
+    if not checkpoint_id:
         return {'ok': True, 'compacted': False, 'reason': 'too_short'}
 
     snapshot = _compaction_snapshot(config['prompt_template'], chat_data.get('params') or {}, model_id)
@@ -397,7 +403,7 @@ async def compact_chat_branch(request, user, chat: Any, model_id: str, models: d
     snapshot['compacted_start_id'] = compacted[0].get('id')
     snapshot['compacted_end_id'] = compacted[-1].get('id')
     snapshot['compacted_message_count'] = len(compacted)
-    await _save_compaction_checkpoint(chat.id, current_id, new_summary, snapshot)
+    await _save_compaction_checkpoint(chat.id, checkpoint_id, new_summary, snapshot)
 
     return {
         'ok': True,

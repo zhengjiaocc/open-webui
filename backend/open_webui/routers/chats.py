@@ -1808,7 +1808,7 @@ async def update_chat_compaction_summary(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=ERROR_MESSAGES.ACCESS_PROHIBITED)
 
     message = await Chats.get_message_by_id_and_message_id(id, message_id)
-    if not message or not (message.get('contextSummary') or message.get('context_summary')):
+    if not message:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.NOT_FOUND)
 
     summary = form_data.summary.strip()
@@ -1819,6 +1819,23 @@ async def update_chat_compaction_summary(
     records = list(meta.get('contextCompactions') or [])
     compaction_id = form_data.compaction_id
     active_summary = message.get('contextSummary') or message.get('context_summary')
+    output = message.get('output') or []
+    output_index = (
+        next(
+            (
+                index
+                for index, item in enumerate(output)
+                if item.get('type') == 'open_webui:context_compaction'
+                and (item.get('compaction') or {}).get('id') == compaction_id
+                and item.get('status') == 'completed'
+            ),
+            None,
+        )
+        if compaction_id
+        else None
+    )
+    if not records and output_index is None and not active_summary:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.NOT_FOUND)
     if records:
         if not compaction_id:
             compaction_id = (records[-1].get('compaction') or {}).get('id')
@@ -1840,8 +1857,17 @@ async def update_chat_compaction_summary(
         if record_index == len(records) - 1:
             active_summary = summary
         meta['contextCompactions'] = records
+    elif output_index is not None:
+        output[output_index] = {**output[output_index], 'summary': summary}
     updated = await Chats.upsert_message_to_chat_by_id_and_message_id(
-        id, message_id, {'contextSummary': active_summary or summary, 'meta': meta}, touch=False
+        id,
+        message_id,
+        {
+            **({'contextSummary': active_summary or summary} if records or active_summary else {}),
+            'meta': meta,
+            **({'output': output} if output_index is not None else {}),
+        },
+        touch=False,
     )
     if updated is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.NOT_FOUND)
@@ -1891,12 +1917,30 @@ async def delete_chat_compaction_summary(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=ERROR_MESSAGES.ACCESS_PROHIBITED)
 
     message = await Chats.get_message_by_id_and_message_id(id, message_id)
-    if not message or not (message.get('contextSummary') or message.get('context_summary')):
+    if not message:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.NOT_FOUND)
 
     meta = dict(message.get('meta') or {})
     records = list(meta.get('contextCompactions') or [])
     requested_id = form_data.compaction_id if form_data else None
+    output = message.get('output') or []
+    output_index = (
+        next(
+            (
+                index
+                for index, item in enumerate(output)
+                if item.get('type') == 'open_webui:context_compaction'
+                and (item.get('compaction') or {}).get('id') == requested_id
+                and item.get('status') == 'completed'
+            ),
+            None,
+        )
+        if requested_id
+        else None
+    )
+    active_summary = message.get('contextSummary') or message.get('context_summary')
+    if not records and output_index is None and not active_summary:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.NOT_FOUND)
     if not requested_id and records:
         requested_id = (records[-1].get('compaction') or {}).get('id')
     record_index = (
@@ -1918,14 +1962,30 @@ async def delete_chat_compaction_summary(
     if record_index is not None:
         deleted = records.pop(record_index)
         deleted_id = (deleted.get('compaction') or {}).get('id') or requested_id
+    if output_index is not None:
+        output = [
+            item
+            for item in output
+            if not (
+                item.get('type') == 'open_webui:context_compaction'
+                and (item.get('compaction') or {}).get('id') == requested_id
+            )
+        ]
     if records:
         meta['contextCompactions'] = records
         next_summary = records[-1].get('summary') or None
     else:
         meta.pop('contextCompactions', None)
-        next_summary = None
+        next_summary = None if record_index is not None else active_summary
     updated = await Chats.upsert_message_to_chat_by_id_and_message_id(
-        id, message_id, {'contextSummary': next_summary, 'meta': meta}, touch=False
+        id,
+        message_id,
+        {
+            **({'contextSummary': next_summary} if record_index is not None or active_summary else {}),
+            'meta': meta,
+            **({'output': output} if output_index is not None else {}),
+        },
+        touch=False,
     )
     if updated is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.NOT_FOUND)

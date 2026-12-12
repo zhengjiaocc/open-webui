@@ -341,7 +341,7 @@ class CompactionVisibilityTests(unittest.IsolatedAsyncioTestCase):
                 for child in ast.walk(node)
             )
         ]
-        self.assertEqual(len(handlers), 3)
+        self.assertEqual(len(handlers), 2)
         for handler in handlers:
             emit = AsyncMock()
             tools = [{'type': 'function_call_output', 'output': 'completed result'}]

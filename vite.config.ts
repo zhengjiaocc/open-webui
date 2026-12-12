@@ -92,6 +92,15 @@ export default defineConfig({
 			}
 		}
 	},
+	preview: {
+		proxy: {
+			'/api': { target: backendTarget, changeOrigin: true, ws: true },
+			'/ollama': { target: backendTarget, changeOrigin: true },
+			'/openai': { target: backendTarget, changeOrigin: true },
+			'/oauth': { target: backendTarget, changeOrigin: true },
+			'/ws': { target: backendTarget, changeOrigin: true, ws: true }
+		}
+	},
 	worker: {
 		format: 'es'
 	},

@@ -2524,16 +2524,23 @@ async def process_chat_payload(request, form_data, user, metadata, model):
         chat_system_prompt = get_content_from_message(system_message) if system_message else ''
 
         try:
-            # Filters and resumed tool calls must still receive compacted history.
+            # Preserve saved checkpoints for resumed calls, but do not create a new checkpoint
+            # while an assistant response is paused on tool approval or tool execution.
             if (
                 filter_functions
                 or 'pipeline' in model
                 or model.get('pipe')
                 or get_sorted_filters(form_data['model'], request.app.state.MODELS)
-                or pending_assistant_message is not None
                 or metadata.get('params', {}).get('function_calling') == 'legacy'
             ):
-                form_data['messages'], context_summary, _ = await compact_history(form_data.get('messages', []), None)
+                if pending_assistant_message is not None:
+                    form_data['messages'], context_summary = await apply_summary_checkpoint(
+                        form_data.get('messages', [])
+                    )
+                else:
+                    form_data['messages'], context_summary, _ = await compact_history(
+                        form_data.get('messages', []), None
+                    )
                 if context_summary:
                     form_data['messages'] = add_or_update_system_message(
                         f'[CONVERSATION SUMMARY]\n{context_summary}', form_data['messages'], append=True
@@ -6642,80 +6649,9 @@ async def streaming_chat_response_handler(response, ctx):
                                 return request_messages
 
                             new_form_data['messages'] = get_request_messages(messages)
-                            item = None
-                            try:
-                                user_messages = [
-                                    (message, message.get('content'))
-                                    for message in messages
-                                    if user_prompt
-                                    and message.get('role') == 'user'
-                                    and message.get('content') == user_prompt.get('content')
-                                ]
-                                summary_form_data = None
-                                if not filter_functions:
-                                    summary_form_data = normalize_messages_for_model(
-                                        await convert_url_images_to_base64({**new_form_data}, user=user)
-                                    )
-                                try:
-                                    # Summarize the user's text, then restore source context for the model.
-                                    for message, _ in user_messages:
-                                        message['content'] = copy.deepcopy(message.get('content'))
-                                        set_last_user_message_content(
-                                            metadata.get('base_user_prompt') or user_message, [message]
-                                        )
-                                    split = await split_messages(messages, metadata)
-                                    if split.compacted:
-                                        item = {
-                                            'type': 'open_webui:context_compaction',
-                                            'id': output_id('cc'),
-                                            'status': 'in_progress',
-                                        }
-                                        output.append(item)
-                                        await emit_output()
-                                    messages, context_summary, compacted = await compact_messages(
-                                        request,
-                                        summary_form_data,
-                                        user,
-                                        split,
-                                        metadata,
-                                        form_data['model'],
-                                        request.app.state.MODELS,
-                                        bypass_system_prompt=True,
-                                    )
-                                finally:
-                                    for message, content in user_messages:
-                                        message['content'] = content
-                                if compacted:
-                                    if user_prompt is not None and user_prompt not in messages:
-                                        messages.insert(
-                                            1 if messages and messages[0].get('role') == 'system' else 0,
-                                            dict(user_prompt),
-                                        )
-                                    checkpoint = next(
-                                        idx for idx, message in enumerate(messages) if message.get('role') != 'system'
-                                    )
-                                    messages[checkpoint] = {**messages[checkpoint], 'contextSummary': context_summary}
-                                    new_form_data['messages'] = get_request_messages(messages)
-                                    # The progress item becomes the checkpoint later turns resume from.
-                                    item.update(
-                                        status='completed',
-                                        call_id=next(
-                                            message['tool_calls'][0]['id']
-                                            for message in messages
-                                            if message.get('tool_calls')
-                                        ),
-                                        summary=context_summary,
-                                        compaction=metadata.get('last_compaction'),
-                                    )
-                                    await emit_output()
-                            except Exception as error:
-                                if item:
-                                    item['status'] = 'failed'
-                                    await emit_output()
-                                failure = compaction_error(error)
-                                metadata['context_compaction_failed'] = failure.detail
-                                log.exception('Tool loop context compaction failed; stopping generation')
-                                raise failure from error
+                            # Keep each assistant response's tool-call loop intact. Compaction runs before a
+                            # user turn starts, never between a tool result and the model's next continuation.
+                            new_form_data['messages'] = get_request_messages(messages)
 
                         new_form_data = await convert_url_images_to_base64(new_form_data, user=user)
 
