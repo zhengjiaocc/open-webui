@@ -4801,7 +4801,17 @@ async def streaming_chat_response_handler(response, ctx):
                             search_start = min(search_start, open_tag_start)
 
                     for start_tag, end_tag in tags:
-                        match = re.compile(_start_tag_pattern(start_tag)).search(item_text, search_start)
+                        matches = re.compile(_start_tag_pattern(start_tag)).finditer(item_text, search_start)
+                        match = next(matches, None)
+                        if match and content_type == 'reasoning':
+                            # The model can also quote a reasoning tag in a Markdown code example.
+                            for code in re.finditer(
+                                r'```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\r\n]*(?:`|$)', item_text
+                            ):
+                                if not match or match.start() < code.start():
+                                    break
+                                while match and match.start() < code.end():
+                                    match = next(matches, None)
                         if match:
                             clear_scanned_length(item)
                             try:
@@ -4887,7 +4897,12 @@ async def streaming_chat_response_handler(response, ctx):
                         save_scanned_length(item, item_text)
 
                 elif (
-                    (last_type == 'reasoning' and content_type == 'reasoning')
+                    (
+                        last_type == 'reasoning'
+                        and content_type == 'reasoning'
+                        and output[-1].get('status') == 'in_progress'
+                        and output[-1].get('attributes', {}).get('type') != 'reasoning_content'
+                    )
                     or (last_type == 'open_webui:code_interpreter' and content_type == 'code_interpreter')
                     or (last_type == 'message' and output[-1].get('_tag_type') == content_type)
                 ):
@@ -4976,6 +4991,12 @@ async def streaming_chat_response_handler(response, ctx):
                         save_scanned_length(item, block_content)
 
                 return None, False
+
+            def finish_reasoning_item(item):
+                item['ended_at'] = time.time()
+                if item.get('started_at') is not None:
+                    item['duration'] = int(item['ended_at'] - item['started_at'])
+                item['status'] = 'completed'
 
             message = (
                 ctx.get('assistant_message')
@@ -5643,6 +5664,20 @@ async def streaming_chat_response_handler(response, ctx):
 
                                     delta_tool_calls = delta.get('tool_calls', None)
                                     if delta_tool_calls:
+                                        if (
+                                            output
+                                            and output[-1].get('type') == 'reasoning'
+                                            and output[-1].get('status') == 'in_progress'
+                                        ):
+                                            # A native tool call ends the preceding reasoning, even without a closing tag.
+                                            finish_reasoning_item(output[-1])
+                                            await emit_response_completion_event(
+                                                {
+                                                    'type': 'response.output_item.done',
+                                                    'output_index': len(output) - 1,
+                                                    'item': output[-1].copy(),
+                                                }
+                                            )
                                         for delta_tool_call in delta_tool_calls:
                                             tool_call_index = delta_tool_call.get('index')
 
@@ -5920,11 +5955,7 @@ async def streaming_chat_response_handler(response, ctx):
                                             and output[-1].get('attributes', {}).get('type') == 'reasoning_content'
                                         ):
                                             reasoning_item = output[-1]
-                                            reasoning_item['ended_at'] = time.time()
-                                            reasoning_item['duration'] = int(
-                                                reasoning_item['ended_at'] - reasoning_item['started_at']
-                                            )
-                                            reasoning_item['status'] = 'completed'
+                                            finish_reasoning_item(reasoning_item)
                                             await emit_response_completion_event(
                                                 {
                                                     'type': 'response.output_item.done',
@@ -6039,15 +6070,8 @@ async def streaming_chat_response_handler(response, ctx):
                                         tag_output_index = len(output) - 1
 
                                         if DETECT_REASONING_TAGS:
-                                            if not any(
-                                                item.get('attributes', {}).get('type') == 'reasoning_content'
-                                                for item in output
-                                            ):
-                                                tag_output, _ = tag_output_handler(
-                                                    'reasoning',
-                                                    reasoning_tags,
-                                                    output,
-                                                )
+                                            # A reply can carry both native reasoning and tags in its text.
+                                            tag_output, _ = tag_output_handler('reasoning', reasoning_tags, output)
 
                                             solution_output, _ = tag_output_handler(
                                                 'solution',
@@ -6153,12 +6177,7 @@ async def streaming_chat_response_handler(response, ctx):
                         if output[-1].get('type') == 'reasoning':
                             reasoning_item = output[-1]
                             if reasoning_item.get('ended_at') is None:
-                                reasoning_item['ended_at'] = time.time()
-                                if reasoning_item.get('started_at') is not None:
-                                    reasoning_item['duration'] = int(
-                                        reasoning_item['ended_at'] - reasoning_item['started_at']
-                                    )
-                                reasoning_item['status'] = 'completed'
+                                finish_reasoning_item(reasoning_item)
 
                     incomplete = finish_reason in {'length', 'content_filter', 'incomplete', 'failed'}
                     if (

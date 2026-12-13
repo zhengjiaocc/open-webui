@@ -16,6 +16,8 @@ export type OutputItem = {
 	display_label?: string;
 	display_labels?: { running?: string; completed?: string };
 	status?: string;
+	role?: string;
+	attributes?: { type?: string; [key: string]: unknown };
 	compaction?: { id?: string };
 	hidden?: boolean;
 	tool_id?: string;
@@ -166,7 +168,7 @@ function getMessageText(item: OutputItem): string {
 export function stripDsmlToolMarkup(text: string): string {
 	// Preserve Markdown code examples. An unfinished envelope is hidden while the reply streams.
 	return text.replace(
-		/(```[\s\S]*?```|`[^`\n]*`)|<[｜|]DSML[｜|][ \t]*(?:function_calls|calls)[ \t]*(?:>|$)[\s\S]*?(?:<\/[｜|]DSML[｜|][ \t]*(?:function_calls|calls)[ \t]*>|$)/g,
+		/(```[\s\S]*?```|`[^`\n]*`)|<[｜|]{1,2}DSML[｜|]{1,2}[ \t]*(?:function_calls|calls)[ \t]*(?:>|$)[\s\S]*?(?:<\/[｜|]{1,2}DSML[｜|]{1,2}[ \t]*(?:function_calls|calls)[ \t]*>|$)/g,
 		(_, code: string | undefined) => code ?? ''
 	);
 }
@@ -417,6 +419,9 @@ export function buildOutputDisplayItems(output: OutputItem[] = []): OutputDispla
 	const currentDetailTokens: OutputDetailToken[] = [];
 	const toolOutputByCallId: Record<string, OutputItem> = {};
 	const toolCallByCallId: Record<string, OutputItem> = {};
+	const hasNativeReasoning = output.some(
+		(item) => item?.type === 'reasoning' && item.attributes?.type === 'reasoning_content'
+	);
 
 	for (const item of output) {
 		if (item?.type === 'function_call_output' && item.call_id) {
@@ -519,14 +524,37 @@ export function buildOutputDisplayItems(output: OutputItem[] = []): OutputDispla
 
 		if (item.type === 'message') {
 			const text = stripDsmlToolMarkup(getMessageText(item));
-			if (text.trim()) {
+			const id = item.id ?? `message-${index}`;
+			const appendText = (start: number, end: number) => {
+				const segment = text.slice(start, end);
+				if (!segment.trim()) return;
 				flushDetails();
 				displayItems.push({
 					type: 'message',
-					id: item.id ?? `message-${index}`,
-					text
+					id: start === 0 ? id : `${id}:${start}`,
+					text: segment
 				});
+			};
+
+			// Older mixed-format replies can store a reasoning block as assistant text.
+			let start = 0;
+			if (hasNativeReasoning && (item.role === undefined || item.role === 'assistant')) {
+				const blocks = text.matchAll(
+					/```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\r\n]*`|<(think(?:ing)?)(?:\s[^>\r\n]*)?>([\s\S]*?)(<\/\1>|$)/g
+				);
+				for (const { 0: block, 1: tag, 2: reasoning, 3: endTag, index: offset } of blocks) {
+					// Some providers switch to a native tool call without emitting the closing tag.
+					if (!tag || (!endTag && output[index + 1]?.type !== 'function_call')) continue;
+					appendText(start, offset);
+					const token = buildReasoningToken(
+						{ status: 'completed', content: [{ text: reasoning.trim() }] },
+						false
+					);
+					if (token) currentDetailTokens.push(token);
+					start = offset + block.length;
+				}
 			}
+			appendText(start, text.length);
 			return;
 		}
 
