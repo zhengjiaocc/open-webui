@@ -163,6 +163,14 @@ function getMessageText(item: OutputItem): string {
 	return getTextFromParts(item.content ?? []);
 }
 
+export function stripDsmlToolMarkup(text: string): string {
+	// Preserve Markdown code examples. An unfinished envelope is hidden while the reply streams.
+	return text.replace(
+		/(```[\s\S]*?```|`[^`\n]*`)|<[｜|]DSML[｜|][ \t]*(?:function_calls|calls)[ \t]*(?:>|$)[\s\S]*?(?:<\/[｜|]DSML[｜|][ \t]*(?:function_calls|calls)[ \t]*>|$)/g,
+		(_, code: string | undefined) => code ?? ''
+	);
+}
+
 function getReasoningText(item: OutputItem): string {
 	const summary = Array.isArray(item.summary) && item.summary.length ? item.summary : null;
 	return getTextFromParts(summary ?? item.content ?? []);
@@ -510,7 +518,7 @@ export function buildOutputDisplayItems(output: OutputItem[] = []): OutputDispla
 		}
 
 		if (item.type === 'message') {
-			const text = getMessageText(item);
+			const text = stripDsmlToolMarkup(getMessageText(item));
 			if (text.trim()) {
 				flushDetails();
 				displayItems.push({

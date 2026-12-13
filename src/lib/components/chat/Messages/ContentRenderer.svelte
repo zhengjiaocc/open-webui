@@ -12,7 +12,7 @@
 
 	import Markdown from './Markdown.svelte';
 	import StructuredOutputRenderer from './StructuredOutputRenderer.svelte';
-	import { getOutputText } from './structuredOutput';
+	import { getOutputText, stripDsmlToolMarkup } from './structuredOutput';
 	import FloatingButtons from '../ContentRenderer/FloatingButtons.svelte';
 	import { createMessagesList, replaceOutsideCode } from '$lib/utils';
 	import { getCitations } from '$lib/utils/citations';
@@ -209,6 +209,7 @@
 			: messageContent;
 
 	const initialContent = content;
+	$: visibleContent = stripDsmlToolMarkup(content ?? '');
 	const initialOutputText = getOutputText(output);
 	// The final code fence can render after the response is marked done.
 	let hasStreamed = !done;
@@ -396,7 +397,7 @@
 				{id}
 				{chatId}
 				{messageId}
-				content={formatMessageContent(content)}
+				content={formatMessageContent(visibleContent)}
 				{model}
 				{save}
 				{preview}
@@ -415,7 +416,7 @@
 			/>
 		</div>
 	{:else}
-		{@const extracted = extractDetailsBlocks(content)}
+		{@const extracted = extractDetailsBlocks(visibleContent)}
 
 		{#if extracted.detailsContent}
 			<!-- Render structural blocks (tool calls, reasoning, etc.) through Markdown -->
