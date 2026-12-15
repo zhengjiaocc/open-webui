@@ -442,21 +442,21 @@
 							>{$i18n.t('Prompt used for this compaction')}</button
 						>
 					</div>
-					<div class="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+					<div class="min-h-0 flex-1 overflow-hidden">
 						{#if selectedTab === 'summary'}
 							{#if editingSummary}
 								<textarea
 									bind:value={editedSummary}
-									class="h-full min-h-[24rem] w-full resize-none rounded-xl border border-base-200 bg-base-50 p-4 text-sm leading-6 dark:border-base-800 dark:bg-base-950"
+									class="block h-full min-h-0 w-full resize-none overflow-y-auto overscroll-contain rounded-xl border border-base-200 bg-base-50 p-4 text-sm leading-6 dark:border-base-800 dark:bg-base-950"
 									aria-label={$i18n.t('Compaction summary')}
 								></textarea>
 							{:else}
 								<pre
-									class="min-h-full whitespace-pre-wrap break-words rounded-xl bg-base-50 p-4 font-sans text-sm leading-6 dark:bg-base-950">{selected.summary}</pre>
+									class="h-full min-h-0 overflow-y-auto overscroll-contain whitespace-pre-wrap break-words rounded-xl bg-base-50 p-4 font-sans text-sm leading-6 dark:bg-base-950">{selected.summary}</pre>
 							{/if}
 						{:else if selected.compaction?.prompt_template}
 							<pre
-								class="whitespace-pre-wrap break-words rounded-xl bg-base-50 p-4 font-sans text-sm leading-6 dark:bg-base-950">{selected
+								class="h-full min-h-0 overflow-y-auto overscroll-contain whitespace-pre-wrap break-words rounded-xl bg-base-50 p-4 font-sans text-sm leading-6 dark:bg-base-950">{selected
 									.compaction.prompt_template}</pre>
 						{:else}
 							<p class="rounded-xl bg-base-50 p-4 text-sm dark:bg-base-950">
