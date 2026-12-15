@@ -59,7 +59,8 @@ from open_webui.utils.access_control.files import get_accessible_folder_files
 from open_webui.utils.access_control.folders import has_folder_move_access, has_folder_write_access
 from open_webui.utils.auth import bearer_security, get_admin_user, get_current_user, get_verified_user
 from open_webui.utils.chat_fork import build_fork_history
-from open_webui.utils.context_compaction import compact_chat_branch, get_chat_context_usage, get_chat_compaction_details
+from open_webui.utils.context_compaction import get_chat_context_usage, get_chat_compaction_details
+from open_webui.utils.manual_compaction import get_manual_compaction, start_manual_compaction
 from open_webui.utils.json_codec import JSONCodec
 from open_webui.utils.misc import get_message_list
 from open_webui.utils.models import get_all_models
@@ -1507,17 +1508,14 @@ async def compact_chat_by_id(
     if not model_id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='No model found for context compaction.')
 
-    result = await compact_chat_branch(request, user, chat, model_id, request.app.state.MODELS)
-    result['context_usage'] = await get_chat_context_usage(chat, model_id)
-    if result.get('compacted'):
-        await publish_event(
-            request,
-            EVENTS.CHAT_COMPACTED,
-            actor=user,
-            subject_id=id,
-            data={'dropped_messages': result.get('dropped_messages')},
-        )
-    return result
+    return await start_manual_compaction(request, user, chat, model_id)
+
+
+@router.get('/{id}/compact')
+async def get_manual_compaction_status(id: str, request: Request, user=Depends(get_verified_user)):
+    if not await Chats.has_chat_access(id, user, permission='write'):
+        raise HTTPException(status_code=404, detail='Chat not found')
+    return await get_manual_compaction(request.app.state.redis, id)
 
 
 # A view is private to its authenticated viewer, even for shared chats.
@@ -1621,6 +1619,10 @@ async def get_chat_by_id(
             await get_response_streams_by_chat_id(request.app.state.redis, id),
         )
         data['context_usage'] = await get_chat_context_usage(chat)
+        data['meta'] = {
+            **(data.get('meta') or {}),
+            'manual_compaction': await get_manual_compaction(request.app.state.redis, id),
+        }
         data['run_ids'] = (
             await Chats.filter_run_ids_by_user_id(
                 chat, user.id, await list_run_ids_by_item_id(request.app.state.redis, id)

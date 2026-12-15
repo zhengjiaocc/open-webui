@@ -1400,6 +1400,14 @@ export const addChatMessagesById = async (
 	return res.json();
 };
 
+export const getManualCompactionStatus = async (token: string, id: string) => {
+	const res = await fetch(`${WEBUI_API_BASE_URL}/chats/${id}/compact`, {
+		headers: { ...(token && { authorization: `Bearer ${token}` }) }
+	});
+	if (!res.ok) throw getErrorDetail(await res.json());
+	return res.json();
+};
+
 export const compactChatById = async (token: string, id: string, model?: string | null) => {
 	let error = null;
 

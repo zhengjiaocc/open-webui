@@ -128,6 +128,7 @@
 		addTagById,
 		archiveChatById,
 		compactChatById,
+		getManualCompactionStatus,
 		createNewChat,
 		deleteChatById,
 		deleteChatMessageById,
@@ -1954,6 +1955,7 @@
 					return;
 				}
 				chat = fresh;
+				restoreManualCompaction(id, fresh.meta?.manual_compaction);
 				serverContextUsage = fresh.context_usage ?? null;
 				mergeChatMessages(fresh.chat.history, baseline);
 				await drainStreamQueues(id, false);
@@ -3776,6 +3778,7 @@
 
 		if (loadedChat) {
 			chat = loadedChat;
+			restoreManualCompaction(id, chat.meta?.manual_compaction);
 
 			const chatContent = chat.chat;
 			chatVariables = chat?.variables ?? {};
@@ -4749,6 +4752,47 @@
 	let compacting = false;
 	let compactingChatId = '';
 	let manualCompactionFailed = false;
+	let compactionPoll: ReturnType<typeof setTimeout> | undefined;
+	let compactionPollGeneration = 0;
+	const restoreManualCompaction = (id, state) => {
+		clearTimeout(compactionPoll);
+		compactionPoll = undefined;
+		const generation = ++compactionPollGeneration;
+		compactingChatId = id;
+		compacting = state?.status === 'in_progress';
+		manualCompactionFailed = state?.status === 'failed';
+		if (!compacting) return;
+		const poll = async () => {
+			if ($chatId !== id || generation !== compactionPollGeneration) return;
+			try {
+				const next = await getManualCompactionStatus(localStorage.token, id);
+				if ($chatId !== id || generation !== compactionPollGeneration) return;
+				if (next?.status !== 'in_progress') {
+					restoreManualCompaction(id, next);
+					if (next?.status === 'failed') {
+						const failure = getCompactionFailure(next.error);
+						toast.error(
+							failure
+								? compactionFailureMessage(failure, (key, options) => $i18n.t(key, options))
+								: $i18n.t('Context compaction failed')
+						);
+					} else if (next?.result?.compacted) toast.success($i18n.t('Context compacted'));
+					else toast.message($i18n.t('Nothing to compact'));
+					await loadChat();
+					return;
+				}
+			} catch {
+				// Retry transient network failures while the server owns the compaction run.
+			}
+			if ($chatId === id && generation === compactionPollGeneration)
+				compactionPoll = setTimeout(poll, 3000);
+		};
+		compactionPoll = setTimeout(poll, 3000);
+	};
+	onDestroy(() => {
+		compactionPollGeneration++;
+		clearTimeout(compactionPoll);
+	});
 	const handleManualCompact = async () => {
 		if (!contextCompactionEnabled) {
 			toast.message($i18n.t('Context compaction is disabled'));
@@ -4780,6 +4824,11 @@
 
 		try {
 			const result = await compactChatById(localStorage.token, compactChatId, model);
+			if (result?.status === 'in_progress') {
+				toast.dismiss(toastId);
+				if ($chatId === compactChatId) restoreManualCompaction(compactChatId, result);
+				return;
+			}
 			if (!result?.compacted) {
 				const skippedReason =
 					result?.reason === 'too_short'
@@ -4807,7 +4856,7 @@
 				{ id: toastId }
 			);
 		} finally {
-			compacting = false;
+			if (!compactionPoll) compacting = false;
 			messageInput?.focus({ preventScroll: true });
 		}
 	};

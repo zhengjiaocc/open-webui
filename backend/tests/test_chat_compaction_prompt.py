@@ -1,6 +1,7 @@
 """Exercise per-chat compaction with isolated persistence and model calls."""
 
 import ast
+import asyncio
 import collections.abc
 import copy
 import json
@@ -9,6 +10,7 @@ import time
 import unittest
 import uuid
 from pathlib import Path
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -625,6 +627,94 @@ class ChatCompactionPromptTests(unittest.IsolatedAsyncioTestCase):
             ),
             {'temperature': 0.5},
         )
+
+
+class ManualCompactionRunTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.chat = SimpleNamespace(id='chat', current_message_id='last', meta={})
+        self.active = {}
+        self.gate = asyncio.Event()
+        self.lock = asyncio.Lock()
+
+        @asynccontextmanager
+        async def transaction(chat_id):
+            async with self.lock:
+                yield None, self.chat
+
+        async def create_run(redis, coroutine, id, run_id):
+            task = asyncio.create_task(coroutine)
+            self.active[run_id] = task
+            return run_id, task
+
+        async def compact(*args):
+            await self.gate.wait()
+            return {'compacted': True}
+
+        self.ns = {
+            'asyncio': asyncio,
+            'time': time,
+            'uuid4': uuid.uuid4,
+            'Chats': SimpleNamespace(
+                _chat_transaction=transaction,
+                get_chat_metadata_by_id=AsyncMock(side_effect=lambda chat_id: self.chat),
+            ),
+            'create_run': create_run,
+            'list_run_ids_by_item_id': AsyncMock(side_effect=lambda *args: list(self.active)),
+            'compact_chat_branch': AsyncMock(side_effect=compact),
+            'publish_event': AsyncMock(),
+            'EVENTS': SimpleNamespace(CHAT_COMPACTED='compacted'),
+            'compaction_error': lambda error, model_id: SimpleNamespace(
+                detail={'code': 'context_compaction_failed', 'reason': 'provider_error'}
+            ),
+        }
+        load_functions(
+            'utils/manual_compaction.py',
+            ['save_manual_compaction', 'get_manual_compaction', 'run_manual_compaction', 'start_manual_compaction'],
+            self.ns,
+        )
+        self.request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(redis=None, MODELS={})))
+
+    async def test_refresh_and_duplicate_click_keep_one_running_compaction(self):
+        start = self.ns['start_manual_compaction']
+        first = await start(self.request, None, self.chat, 'model')
+        second = await start(self.request, None, self.chat, 'model')
+        self.assertEqual(first['id'], second['id'])
+        self.assertEqual(len(self.active), 1)
+        refreshed = await self.ns['get_manual_compaction'](None, 'chat')
+        self.assertEqual(refreshed['status'], 'in_progress')
+        self.gate.set()
+        await asyncio.gather(*self.active.values())
+        refreshed = await self.ns['get_manual_compaction'](None, 'chat')
+        self.assertEqual(refreshed['status'], 'completed')
+        self.assertTrue(refreshed['result']['compacted'])
+        self.ns['compact_chat_branch'].assert_awaited_once()
+
+    async def test_failure_and_process_interruption_remain_visible(self):
+        self.ns['compact_chat_branch'].side_effect = ValueError('provider failed')
+        await self.ns['start_manual_compaction'](self.request, None, self.chat, 'model')
+        await asyncio.gather(*self.active.values())
+        self.assertEqual(self.chat.meta['manual_compaction']['status'], 'failed')
+        self.chat.meta['manual_compaction'] = {'id': 'lost-run', 'status': 'in_progress'}
+        state = await self.ns['get_manual_compaction'](None, 'chat')
+        self.assertEqual(state['status'], 'failed')
+        self.assertEqual(state['error']['reason'], 'interrupted')
+
+    async def test_cancelled_run_saves_failure_and_old_run_cannot_replace_new_status(self):
+        state = await self.ns['start_manual_compaction'](self.request, None, self.chat, 'model')
+        await asyncio.sleep(0)
+        task = self.active[state['id']]
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        self.assertEqual(self.chat.meta['manual_compaction']['error']['reason'], 'interrupted')
+        self.chat.meta['manual_compaction'] = {'id': 'new-run', 'status': 'in_progress'}
+        await self.ns['save_manual_compaction']('chat', state['id'], status='completed')
+        self.assertEqual(self.chat.meta['manual_compaction']['id'], 'new-run')
+        self.assertEqual(self.chat.meta['manual_compaction']['status'], 'in_progress')
+
+    async def test_status_poll_cannot_overwrite_a_run_that_just_completed(self):
+        self.chat.meta['manual_compaction'] = {'id': 'run', 'status': 'completed'}
+        state = await self.ns['save_manual_compaction']('chat', 'run', expected_status='in_progress', status='failed')
+        self.assertEqual(state['status'], 'completed')
 
 
 if __name__ == '__main__':
